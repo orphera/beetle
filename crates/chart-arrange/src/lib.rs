@@ -189,7 +189,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
-            (self.nn, "nn"),
+            (self.nn, "nn2"),
             (self.pitch, "pitch"),
             (self.home, "home"),
             (self.stick, "stick"),
@@ -253,7 +253,8 @@ impl Arrange {
         for p in parts {
             match p {
                 "auto" => a.auto = true,
-                "nn" => a.nn = true,
+                // "nn" is the first model (before B42), read as today's.
+                "nn" | "nn2" => a.nn = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -2139,7 +2140,7 @@ mod tests {
         );
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn");
+        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn2");
     }
 
     #[test]
@@ -2147,10 +2148,10 @@ mod tests {
         let a = Arrange::parse("6k+nn+s12").unwrap();
         assert!(a.nn);
         assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn+s12");
+        assert_eq!(a.key(), "6k+nn2+s12");
         let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
         for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn+s12");
+            assert_eq!(noisy.for_part(kind).key(), "6k+nn2+s12");
         }
     }
 

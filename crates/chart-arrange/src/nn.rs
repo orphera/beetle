@@ -23,11 +23,6 @@ const GAP_CAP: f64 = 4000.0;
 /// Sampling temperature: 1 keeps the network's odds (the most human-like
 /// patterns in the evaluation; picking the best lane repeats shapes).
 const TEMPERATURE: f64 = 1.0;
-/// Added to the 8K outer lanes' (triggers') scores. The network alone puts
-/// 6-10% of the notes there against 14% in hand-made 8K charts; this brings
-/// it to 13-16% with the other pattern gaps unchanged (B38, measured on the
-/// test split with scratch/nn8k).
-const EDGE_BIAS: f64 = 0.4;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
@@ -58,10 +53,6 @@ pub fn arrange(lanes: u8, seed: u64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
                 if mask[l] {
                     s[l] = score(&x[l]) as f64;
                 }
-            }
-            if n == 8 {
-                s[0] += EDGE_BIAS;
-                s[7] += EDGE_BIAS;
             }
             let l = draw(&s, &mask, &mut rng);
             chosen.push(l);
@@ -353,15 +344,15 @@ mod tests {
         let want = [
             (
                 4,
-                "1032102102132321302310123103123021201320231001231231012120321221212",
+                "1032102102132132103210123103123021201310231001231231012120321121212",
             ),
             (
                 6,
-                "2053213212054443412151235402525031420512351012343251023131522341234",
+                "2053213203154343421351235401525032420521352001244342023230432332333",
             ),
             (
                 8,
-                "2063424232165543624531425614636134431623462123464352134242542453425",
+                "3063424324065453523542436614626134520723463112354362143342632453435",
             ),
         ];
         for (lanes, want) in want {
