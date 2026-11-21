@@ -1,20 +1,26 @@
 //! The neural arrangement (`nn`): a small network trained on hand-made 4K,
 //! 6K and 8K charts (docs/plans/2026-11-21-arrange-nn-plan.md) picks each
-//! note's lane in time order. For every free lane it reads 51 features of
+//! note's lane in time order. For every free lane it reads 62 features of
 //! what was placed so far (when the lane was last hit, the last groups'
 //! lanes, the lanes one, two, four and eight beats back, the hands' load,
 //! where in the beat the note is), of the original chart (B40: where the
 //! note's original lane is, which way it moved from the last group, its
 //! order in a chord) and of the song (the lanes the same rhythm, and the
 //! same rhythm with the same original lanes, took last time; how far into
-//! the song and how dense it is there); one network scores each lane, and the lane
+//! the song and how dense it is there) and, at 4K and 6K, of its key sound
+//! (B41: how loud, bright, low and long among the chart's sounds, where the
+//! same sound went last time); one network scores each lane, and the lane
 //! is drawn from the scores' softmax with the arrangement's seed, so the same
 //! key always gives the same chart.
 //!
 //! The features and the draw follow the training script exactly
 //! (scratch/nn/nnfeat.py, export_nn.py); the tests compare with its output.
 
+use crate::sound::Sound;
 use crate::{Group, SplitMix64, BAR_SLOTS};
+
+/// Each key sound's measures (`sound::measure`), by `Note::key`.
+pub type Sounds = HashMap<u16, Sound>;
 use std::collections::HashMap;
 
 #[path = "nn_weights.rs"]
@@ -35,12 +41,18 @@ const OUTER: f32 = 0.75;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
-pub fn arrange(lanes: u8, seed: u64, groups: &[Group], from: Option<u8>) -> Vec<Vec<Option<u8>>> {
+pub fn arrange(
+    lanes: u8,
+    seed: u64,
+    groups: &[Group],
+    from: Option<u8>,
+    sounds: Option<&Sounds>,
+) -> Vec<Vec<Option<u8>>> {
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let mut st = State::new(n);
     let mut rng = SplitMix64::new(seed);
     let mut out = Vec::with_capacity(groups.len());
-    let ctx = Context::new(groups, from);
+    let ctx = Context::new(groups, from, sounds);
     for (gi, g) in groups.iter().enumerate() {
         if g.borrowed() {
             out.push(vec![None; g.notes.len()]);
@@ -48,11 +60,11 @@ pub fn arrange(lanes: u8, seed: u64, groups: &[Group], from: Option<u8>) -> Vec<
         }
         let t = g.ms as f64;
         let beat = g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64;
-        st.begin(t, beat, ctx.origins(gi), ctx.at[gi]);
+        st.begin(t, beat, ctx.origins(gi), ctx.at[gi], &ctx.keys[gi]);
         let mut chosen: Vec<usize> = Vec::new();
         let mut chosen_idx: Vec<usize> = Vec::new();
         let mut row = Vec::with_capacity(g.notes.len());
-        let mut placed: Vec<(usize, f64)> = Vec::new();
+        let mut placed: Vec<(usize, f64, usize)> = Vec::new();
         for (i, note) in g.notes.iter().enumerate() {
             let hold = note.hold_ms as f64;
             let (x, mask) = st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
@@ -71,7 +83,7 @@ pub fn arrange(lanes: u8, seed: u64, groups: &[Group], from: Option<u8>) -> Vec<
             chosen.push(l);
             chosen_idx.push(i);
             row.push(Some(l as u8));
-            placed.push((l, hold));
+            placed.push((l, hold, i));
         }
         st.place(t, beat, &placed);
         out.push(row);
@@ -133,9 +145,10 @@ pub fn arrange_mixed(
     seed: u64,
     groups: &[Group],
     from: Option<u8>,
+    sounds: Option<&Sounds>,
     rules: Rules,
 ) -> Vec<Vec<Option<u8>>> {
-    let ctx = Context::new(groups, from);
+    let ctx = Context::new(groups, from, sounds);
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let half = n / 2;
     let mut rng = SplitMix64::new(seed);
@@ -163,7 +176,7 @@ pub fn arrange_mixed(
         // (score, path, lanes)
         let mut cands: Vec<(f64, usize, Vec<Option<u8>>)> = Vec::new();
         for p in beam.iter_mut() {
-            p.st.begin(t, beat, ctx.origins(gi), ctx.at[gi]);
+            p.st.begin(t, beat, ctx.origins(gi), ctx.at[gi], &ctx.keys[gi]);
         }
         for (pi, p) in beam.iter().enumerate() {
             let mut parts: Vec<(f64, Vec<Option<u8>>)> = vec![(p.score, Vec::new())];
@@ -227,14 +240,15 @@ pub fn arrange_mixed(
             .into_iter()
             .map(|(sc, pi, row)| {
                 let mut p = beam[pi].clone();
-                let placed: Vec<(usize, f64)> = row
+                let placed: Vec<(usize, f64, usize)> = row
                     .iter()
                     .zip(&g.notes)
-                    .filter_map(|(l, nt)| l.map(|l| (l as usize, nt.hold_ms as f64)))
+                    .enumerate()
+                    .filter_map(|(i, (l, nt))| l.map(|l| (l as usize, nt.hold_ms as f64, i)))
                     .collect();
                 p.st.place(t, beat, &placed);
                 if !placed.is_empty() {
-                    let hand = hand_of(placed.iter().map(|&(l, _)| l), half);
+                    let hand = hand_of(placed.iter().map(|&(l, _, _)| l), half);
                     p.run = if hand < 2 && hand == p.hand && t - p.hand_ms < RUN_MS {
                         p.run + 1
                     } else {
@@ -376,7 +390,14 @@ struct State {
     cur: Cur,
     /// 8K: the outer lane of the last trigger alone.
     last_trig: Option<usize>,
+    /// The key sounds of the last group, and where each sound went last
+    /// (beat, lane).
+    prev_keys: Vec<u16>,
+    key_lane: HashMap<u16, (f64, usize)>,
 }
+
+/// A key sound's last lane is remembered this many beats.
+const KEY_BEATS: f64 = 32.0;
 
 /// The group being placed (`State::begin`).
 #[derive(Clone, Default)]
@@ -388,6 +409,7 @@ struct Cur {
     ko: Option<Vec<i64>>,
     mr: Option<Vec<usize>>,
     mo: Option<Vec<usize>>,
+    keys: Vec<NoteKey>,
 }
 
 /// The phrase memory reaches this many beats back.
@@ -398,12 +420,34 @@ const MEM_BEATS: f64 = 128.0;
 struct Context {
     origins: Vec<Vec<Option<f64>>>,
     at: Vec<(f64, f64)>,
+    keys: Vec<Vec<NoteKey>>,
+}
+
+/// A note's key sound (B41): its id (0 none), its measures' ranks among the
+/// chart's sounds (loud, bright, low, long; 0..1) when measured, and how
+/// common it is in the chart (log1p of its notes over log1p of all).
+type NoteKey = (u16, Option<[f64; 4]>, f64);
+
+/// Each sound's measures ranked among the chart's sounds, 0..1 (by value,
+/// then key; one sound 0.5): nnfeat.ranks.
+fn ranks(snd: &[(u16, Sound)]) -> HashMap<u16, [f64; 4]> {
+    let mut out: HashMap<u16, [f64; 4]> = snd.iter().map(|&(k, _)| (k, [0.5; 4])).collect();
+    if snd.len() > 1 {
+        for m in 0..4 {
+            let mut ids: Vec<&(u16, Sound)> = snd.iter().collect();
+            ids.sort_by(|a, b| a.1[m].total_cmp(&b.1[m]).then(a.0.cmp(&b.0)));
+            for (r, (k, _)) in ids.into_iter().enumerate() {
+                out.get_mut(k).unwrap()[m] = r as f64 / (snd.len() - 1) as f64;
+            }
+        }
+    }
+    out
 }
 
 impl Context {
     /// `from`: the original chart's lane count, when its notes' `origin`
     /// are lanes (a keyboard chart); otherwise no original lanes.
-    fn new(groups: &[Group], from: Option<u8>) -> Self {
+    fn new(groups: &[Group], from: Option<u8>, sounds: Option<&Sounds>) -> Self {
         let origins = groups
             .iter()
             .map(|g| {
@@ -440,7 +484,42 @@ impl Context {
                 at[i] = ((t - t0) / span, (d / 3.0).min(1.0));
             }
         }
-        Context { origins, at }
+        // Key sounds over the arranged groups.
+        let mut cnt: HashMap<u16, usize> = HashMap::new();
+        let mut total = 0usize;
+        for &i in &own {
+            for nt in &groups[i].notes {
+                total += 1;
+                if nt.key != 0 {
+                    *cnt.entry(nt.key).or_default() += 1;
+                }
+            }
+        }
+        let mut snd: Vec<(u16, Sound)> = sounds
+            .map(|m| {
+                cnt.keys()
+                    .filter_map(|k| m.get(k).map(|v| (*k, *v)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        snd.sort_by_key(|&(k, _)| k);
+        let rk = ranks(&snd);
+        let lt = (total.max(1) as f64).ln_1p();
+        let keys = groups
+            .iter()
+            .map(|g| {
+                g.notes
+                    .iter()
+                    .map(|nt| {
+                        let k = nt.key;
+                        let c = cnt.get(&k).copied().unwrap_or(0) as f64;
+                        let k_rk = if k != 0 { rk.get(&k).copied() } else { None };
+                        (k, k_rk, if k != 0 { c.ln_1p() / lt } else { 0.0 })
+                    })
+                    .collect()
+            })
+            .collect();
+        Context { origins, at, keys }
     }
 
     fn origins(&self, gi: usize) -> &[Option<f64>] {
@@ -477,11 +556,20 @@ impl State {
             mem_o: HashMap::new(),
             cur: Cur::default(),
             last_trig: None,
+            prev_keys: Vec::new(),
+            key_lane: HashMap::new(),
         }
     }
 
     /// The context of the group about to be placed (nnfeat.State.begin).
-    fn begin(&mut self, t: f64, beat: f64, origins: &[Option<f64>], (prog, dens): (f64, f64)) {
+    fn begin(
+        &mut self,
+        t: f64,
+        beat: f64,
+        origins: &[Option<f64>],
+        (prog, dens): (f64, f64),
+        keys: &[NoteKey],
+    ) {
         let mut kr: Vec<i64> = Vec::new();
         let mut last = t;
         let k = self.times.len().min(4);
@@ -525,6 +613,7 @@ impl State {
             ko,
             mr,
             mo,
+            keys: keys.to_vec(),
         };
     }
 
@@ -580,6 +669,31 @@ impl State {
         let rc = self.recent.len().max(1) as f64;
         let os = &self.cur.origins;
         let o = os.get(idx).copied().flatten();
+        let ks = &self.cur.keys;
+        let (key, snd, freq) = if n == 8 {
+            // 8K is learned from DJMAX alone, which has no key sounds.
+            (0, None, 0.0)
+        } else {
+            ks.get(idx).copied().unwrap_or((0, None, 0.0))
+        };
+        let kl = (key != 0)
+            .then(|| self.key_lane.get(&key))
+            .flatten()
+            .filter(|(b, _)| beat - b <= KEY_BEATS);
+        let key_prev = key != 0 && self.prev_keys.contains(&key);
+        let mut louder = 0.0;
+        if let Some(sn) = snd {
+            let others: Vec<f64> = ks
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != idx)
+                .filter_map(|(_, k)| k.1.map(|r| r[0]))
+                .collect();
+            if !others.is_empty() {
+                let mx = others.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                louder = if sn[0] >= mx { 1.0 } else { -1.0 };
+            }
+        }
         let po = self
             .prev_o
             .as_ref()
@@ -688,14 +802,29 @@ impl State {
             }
             x[49] = self.cur.prog;
             x[50] = self.cur.dens;
+            if let Some(sn) = snd {
+                x[51] = 1.0;
+                x[52..56].copy_from_slice(&sn);
+                x[61] = louder;
+            }
+            if key != 0 {
+                x[56] = 1.0;
+                x[57] = freq;
+                x[58] = key_prev as u8 as f64;
+                x[59] = (key_prev && pl.contains(&l)) as u8 as f64;
+                if let Some(&(_, kl)) = kl {
+                    x[60] = if kl == l { 1.0 } else { -1.0 };
+                }
+            }
             xs[l] = x.map(|v| v as f32);
         }
         (xs, mask)
     }
 
-    fn place(&mut self, t: f64, beat: f64, placed: &[(usize, f64)]) {
+    /// `placed`: (lane, hold ms, the note's index in the group).
+    fn place(&mut self, t: f64, beat: f64, placed: &[(usize, f64, usize)]) {
         let mut lanes = Vec::with_capacity(placed.len());
-        for &(l, hold) in placed {
+        for &(l, hold, _) in placed {
             self.last_t[l] = Some(t);
             self.end[l] = if hold > 0.0 {
                 t + hold + 1.0
@@ -724,6 +853,14 @@ impl State {
         if let Some(ko) = cur.ko {
             self.mem_o.insert(ko, (beat, lanes));
         }
+        self.prev_keys = cur.keys.iter().map(|k| k.0).filter(|&k| k != 0).collect();
+        for &(l, _, i) in placed {
+            if let Some(&(k, _, _)) = cur.keys.get(i) {
+                if k != 0 {
+                    self.key_lane.insert(k, (beat, l));
+                }
+            }
+        }
         let os = &cur.origins;
         self.prev_o = (!os.is_empty() && os.iter().all(|o| o.is_some()))
             .then(|| os.iter().map(|o| o.unwrap()).collect());
@@ -732,7 +869,10 @@ impl State {
             self.times.remove(0);
         }
         if self.n == 8 {
-            let mut outs = placed.iter().map(|&(l, _)| l).filter(|&l| l == 0 || l == 7);
+            let mut outs = placed
+                .iter()
+                .map(|&(l, _, _)| l)
+                .filter(|&l| l == 0 || l == 7);
             match (outs.next(), outs.next()) {
                 (Some(l), None) => self.last_trig = Some(l),
                 (Some(_), Some(_)) => self.last_trig = None,
@@ -772,9 +912,10 @@ mod tests {
                 notes: holds
                     .into_iter()
                     .zip(origins)
-                    .map(|(h, origin)| Note {
+                    .enumerate()
+                    .map(|(j, (h, origin))| Note {
                         origin,
-                        key: 0,
+                        key: (i % 5 + 1) as u16 + j as u16,
                         ticks: 0,
                         hold_ms: h,
                         from: None,
@@ -783,6 +924,20 @@ mod tests {
             });
         }
         gs
+    }
+
+    /// export_nn.py's SOUNDS.
+    fn sounds() -> Sounds {
+        [
+            (1, [-6.0, 7.5, 0.8, -1.0]),
+            (2, [-12.0, 10.0, 0.2, -2.5]),
+            (3, [-9.0, 9.0, 0.4, -1.5]),
+            (4, [-20.0, 11.5, 0.05, -3.0]),
+            (5, [-3.0, 6.0, 0.9, 0.5]),
+            (6, [-15.0, 12.0, 0.1, -2.0]),
+        ]
+        .into_iter()
+        .collect()
     }
 
     fn lanes_text(out: &[Vec<Option<u8>>]) -> String {
@@ -800,20 +955,20 @@ mod tests {
         let want = [
             (
                 4,
-                "0123123101232132101321232102132031201023031203123102012123012123121",
+                "0123102301232103210321203212303102130312130122132031212012311021312",
             ),
             (
                 6,
-                "0143234501245345321532343501535321321032342302345103234345023234323",
+                "0134250314552354525323525435425234250423250233253200243202452323423",
             ),
             (
                 8,
-                "2072456243543563523642453423646253423142453423456314123456342353452",
+                "2052435324535453425634353424636253425734253424345213425342352435342",
             ),
         ];
         for (lanes, want) in want {
             assert_eq!(
-                lanes_text(&arrange(lanes, 7, &gs, Some(7))),
+                lanes_text(&arrange(lanes, 7, &gs, Some(7), Some(&sounds()))),
                 want,
                 "{lanes}K"
             );
@@ -825,7 +980,7 @@ mod tests {
         let gs = sample();
         for lanes in [4u8, 6, 8] {
             for seed in 0..20 {
-                let out = arrange(lanes, seed, &gs, Some(7));
+                let out = arrange(lanes, seed, &gs, Some(7), Some(&sounds()));
                 for (g, row) in gs.iter().zip(&out) {
                     let mut seen = Vec::new();
                     for l in row.iter().flatten() {
@@ -847,8 +1002,14 @@ mod tests {
     #[test]
     fn seeds_change_the_chart_and_repeat_it() {
         let gs = sample();
-        assert_eq!(arrange(6, 3, &gs, Some(7)), arrange(6, 3, &gs, Some(7)));
-        assert_ne!(arrange(6, 3, &gs, Some(7)), arrange(6, 4, &gs, Some(7)));
+        assert_eq!(
+            arrange(6, 3, &gs, Some(7), Some(&sounds())),
+            arrange(6, 3, &gs, Some(7), Some(&sounds()))
+        );
+        assert_ne!(
+            arrange(6, 3, &gs, Some(7), Some(&sounds())),
+            arrange(6, 4, &gs, Some(7), Some(&sounds()))
+        );
     }
 
     /// 8K sixteenths, one note each: the rules add no quick repeats or
@@ -884,9 +1045,9 @@ mod tests {
         };
         let (mut plain, mut mixed, mut trigs) = ((0, 0), (0, 0), 0);
         for seed in 0..8 {
-            let a = stats(&arrange(8, seed, &gs, None));
-            let m = arrange_mixed(8, seed, &gs, None, rules);
-            assert_eq!(m, arrange_mixed(8, seed, &gs, None, rules));
+            let a = stats(&arrange(8, seed, &gs, None, None));
+            let m = arrange_mixed(8, seed, &gs, None, None, rules);
+            assert_eq!(m, arrange_mixed(8, seed, &gs, None, None, rules));
             let b = stats(&m);
             plain = (plain.0 + a.0, plain.1 + a.1);
             mixed = (mixed.0 + b.0, mixed.1 + b.1);

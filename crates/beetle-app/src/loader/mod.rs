@@ -389,7 +389,15 @@ pub fn load_chart_and_audio_arranged(
     chart.header.difficulty_names = song.difficulty_names();
     let timing = TimingModel::from_chart(&chart);
     let is_arranged = arrange.is_some() || crate::arrange::is_arranged_address(&song.file_path);
+    let started = std::time::Instant::now();
+    // Arranging moves notes between lanes only, so the key sounds are the
+    // same: they are decoded first, for the neural arrangement to hear (B41).
+    let mut decoded = None;
     if let Some(job) = arrange {
+        progress::begin(progress::Stage::Sounds, chart.header.wav_table.len());
+        let (bank, loaded) = load_sounds(source.as_mut(), &song.file_path, &chart, places);
+        let sounds = crate::arrange_chart::measure_sounds(&chart, &bank);
+        decoded = Some((bank, loaded, started.elapsed().as_millis()));
         let is_pms = song.file_path.to_lowercase().ends_with(".pms");
         let mode = chart.detect_play_mode_with_hint(is_pms);
         let arranged = crate::arrange_chart::arrange_chart(
@@ -398,6 +406,7 @@ pub fn load_chart_and_audio_arranged(
             mode,
             song.difficulty,
             &job.arrange,
+            Some(&sounds),
         );
         let Some(arranged) = arranged else {
             let _ = job.meta.send(None);
@@ -415,10 +424,15 @@ pub fn load_chart_and_audio_arranged(
         chart.header.estimated_level = beetle_core::level_estimate::estimate_chart(&chart, &timing);
     }
 
-    let started = std::time::Instant::now();
-    progress::begin(progress::Stage::Sounds, chart.header.wav_table.len());
-    let (soundbank, loaded) = load_sounds(source.as_mut(), &song.file_path, &chart, places);
-    let sounds_ms = started.elapsed().as_millis();
+    let (soundbank, loaded, sounds_ms) = match decoded {
+        Some(d) => d,
+        None => {
+            let at = std::time::Instant::now();
+            progress::begin(progress::Stage::Sounds, chart.header.wav_table.len());
+            let (bank, loaded) = load_sounds(source.as_mut(), &song.file_path, &chart, places);
+            (bank, loaded, at.elapsed().as_millis())
+        }
+    };
 
     // BGA OFF: nothing to decode, so no image or video work.
     let no_bmps = HashMap::new();

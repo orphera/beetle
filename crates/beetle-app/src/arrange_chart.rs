@@ -100,12 +100,28 @@ fn default_jack_ms(difficulty: Option<u32>) -> u16 {
 /// `chart` (of `mode`) arranged by `a`: the same chart with its notes on the
 /// lanes of the arrangement's key mode. `None` when the mode is not
 /// arranged.
+/// Each key sound of `chart` measured from `bank` for the neural
+/// arrangement (B41), by its id (`Note::key`).
+pub fn measure_sounds(chart: &BmsChart, bank: &beetle_audio::SampleBank) -> chart_arrange::Sounds {
+    chart
+        .header
+        .wav_table
+        .keys()
+        .filter_map(|&id| {
+            let pcm = bank.get(id)?;
+            let s = &pcm.samples[pcm.offset..pcm.offset + pcm.length];
+            Some((id.0, chart_arrange::sound::measure(s, pcm.sample_rate)))
+        })
+        .collect()
+}
+
 pub fn arrange_chart(
     chart: &BmsChart,
     timing: &TimingModel,
     mode: PlayMode,
     difficulty: Option<u32>,
     a: &Arrange,
+    sounds: Option<&chart_arrange::Sounds>,
 ) -> Option<BmsChart> {
     let source = source_lanes(mode)?;
     let target_mode = arranged_mode(a.lanes);
@@ -200,8 +216,13 @@ pub fn arrange_chart(
     let kind = Source::Keys {
         lanes: source.len() as u8,
     };
-    let (lanes, sides) =
-        chart_arrange::arrange_with_sides(a, kind, default_jack_ms(difficulty), &groups);
+    let (lanes, sides) = chart_arrange::arrange_with_sides_and_sounds(
+        a,
+        kind,
+        default_jack_ms(difficulty),
+        &groups,
+        sounds,
+    );
     // Long triggers (`Side`): where each one's note lets go.
     let mut side_end: Vec<Option<(u32, f64)>> = vec![None; chart.notes.len()];
     for sd in &sides {
@@ -410,8 +431,8 @@ mod tests {
         let outer = [lanes[0], lanes[7]];
         let mut long = 0;
         for seed in 0..10 {
-            let a = Arrange::parse(&format!("8k+nn3+s{seed}")).unwrap();
-            let out = arrange_chart(&chart, &timing, mode, Some(4), &a).unwrap();
+            let a = Arrange::parse(&format!("8k+nn4+s{seed}")).unwrap();
+            let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             assert_eq!(sounds(&out), sounds(&chart));
             for &lane in lanes {
                 let mut held = false;
@@ -444,7 +465,7 @@ mod tests {
         let mut ids = Vec::new();
         for key in ["4k+auto", "6k+auto", "8k+auto", "4k+bal+hand+d250"] {
             let a = Arrange::parse(key).unwrap();
-            let out = arrange_chart(&chart, &timing, mode, Some(4), &a).unwrap();
+            let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             let target = arranged_mode(a.lanes);
             assert_eq!(out.detect_play_mode(), target, "{key}");
             let lanes = target.restricted_lanes().unwrap();
@@ -487,7 +508,7 @@ mod tests {
                 assert_eq!(long, 2, "{key}: both long notes play");
             }
             // The same chart and arrangement give the same chart and id.
-            let again = arrange_chart(&chart, &timing, mode, Some(4), &a).unwrap();
+            let again = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             let id = arranged_id(ChartId::of_bytes(CHART.as_bytes()), &out);
             assert_eq!(
                 id,
@@ -520,7 +541,7 @@ mod tests {
         let timing = TimingModel::from_chart(&chart);
         assert_eq!(chart.detect_play_mode(), PlayMode::Keys9);
         let a = Arrange::parse("6k").unwrap();
-        let out = arrange_chart(&chart, &timing, PlayMode::Keys9, None, &a).unwrap();
+        let out = arrange_chart(&chart, &timing, PlayMode::Keys9, None, &a, None).unwrap();
         assert_eq!(out.detect_play_mode(), PlayMode::Keys6);
         assert_eq!(out.notes.len(), 9);
         // The first three notes are buttons 1, 5 and 9 together: the first
@@ -570,7 +591,7 @@ mod tests {
                 .count();
             for key in ["4k+auto", "6k+auto", "8k+auto"] {
                 let a = Arrange::parse(key).unwrap();
-                let out = arrange_chart(&chart, &timing, mode, Some(3), &a).unwrap();
+                let out = arrange_chart(&chart, &timing, mode, Some(3), &a, None).unwrap();
                 let target = arranged_mode(a.lanes);
                 assert_eq!(out.detect_play_mode(), target, "{mode:?} {key}");
                 assert_eq!(out.header.player, 1);
@@ -596,7 +617,8 @@ mod tests {
         let timing = TimingModel::from_chart(&chart);
         let song = SongMetadata::from_bytes("D:/BMS/x.bms", CHART.as_bytes()).unwrap();
         let a = Arrange::parse("4k+auto").unwrap();
-        let out = arrange_chart(&chart, &timing, song.play_mode, song.difficulty, &a).unwrap();
+        let out =
+            arrange_chart(&chart, &timing, song.play_mode, song.difficulty, &a, None).unwrap();
         let meta = arranged_metadata(&song, &out);
         assert_ne!(meta.id, song.id);
         assert_eq!(meta.play_mode, PlayMode::Keys4);
