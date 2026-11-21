@@ -14,7 +14,9 @@ pub struct TimingSegment {
 
 /// Which BPM the scroll speed is set for (the green number holds there): the
 /// chart's first BPM, its lowest, its highest, or its main BPM (the one held
-/// longest). At any other BPM the notes move faster or slower.
+/// longest). At any other BPM the notes move faster or slower. `Constant`
+/// sets the speed at the main BPM and keeps it: notes come down at one speed
+/// through BPM changes and stops (B36); judging is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SpeedAnchor {
     #[default]
@@ -22,10 +24,17 @@ pub enum SpeedAnchor {
     Min,
     Max,
     Main,
+    Constant,
 }
 
 impl SpeedAnchor {
-    pub const ALL: [SpeedAnchor; 4] = [Self::Start, Self::Min, Self::Max, Self::Main];
+    pub const ALL: [SpeedAnchor; 5] = [
+        Self::Start,
+        Self::Min,
+        Self::Max,
+        Self::Main,
+        Self::Constant,
+    ];
 
     /// The config file form.
     pub fn as_str(self) -> &'static str {
@@ -34,6 +43,7 @@ impl SpeedAnchor {
             Self::Min => "min",
             Self::Max => "max",
             Self::Main => "main",
+            Self::Constant => "constant",
         }
     }
 
@@ -58,7 +68,7 @@ impl BpmStats {
             SpeedAnchor::Start => self.start,
             SpeedAnchor::Min => self.min,
             SpeedAnchor::Max => self.max,
-            SpeedAnchor::Main => self.main,
+            SpeedAnchor::Main | SpeedAnchor::Constant => self.main,
         }
     }
 }
@@ -234,6 +244,12 @@ impl TimingModel {
             return (0, 0.0);
         }
         self.beat_to_measure_fraction(self.time_to_beat_position(time_seconds))
+    }
+
+    /// The time a cumulative beat position is reached (before any stop on it).
+    pub fn beat_position_to_time(&self, beat: f64) -> f64 {
+        let (measure, fraction) = self.beat_to_measure_fraction(beat.max(0.0));
+        self.beat_to_time_seconds(measure, fraction)
     }
 
     /// Converts absolute time in seconds to a cumulative beat position.
@@ -480,6 +496,26 @@ mod tests {
         assert_eq!(model.beat_to_time_seconds(1, 0.0), 2.0);
         assert_eq!(model.beat_to_time_seconds(1, 0.5), 2.5);
         assert_eq!(model.beat_to_time_seconds(2, 0.0), 3.0);
+    }
+
+    #[test]
+    fn a_beat_position_maps_back_to_its_time() {
+        let chart = BmsChart {
+            header: BmsHeader {
+                bpm: 120.0,
+                ..Default::default()
+            },
+            timing_events: vec![TimingEvent {
+                measure: 1,
+                fraction: 0.0,
+                kind: TimingEventKind::BpmChange(240.0),
+            }],
+            ..Default::default()
+        };
+        let model = TimingModel::from_chart(&chart);
+        assert_eq!(model.beat_position_to_time(4.0), 2.0);
+        assert_eq!(model.beat_position_to_time(6.0), 2.5);
+        assert_eq!(model.beat_position_to_time(8.0), 3.0);
     }
 
     #[test]

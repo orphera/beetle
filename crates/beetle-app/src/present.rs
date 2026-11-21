@@ -347,6 +347,7 @@ pub fn gameplay(
                 layer,
                 jacket,
                 scroll_bpm: state.scroll_bpm,
+                constant_scroll: state.speed_anchor == beetle_core::SpeedAnchor::Constant,
                 chart_has_bga: !state.bga_bank.is_empty() || !state.video_players.is_empty(),
                 track_bga_opacity: if state.bga_enabled {
                     state.track_bga.opacity()
@@ -437,6 +438,7 @@ fn loading_lane(state: &mut AppState, size: PhysicalSize<u32>) {
             layer: None,
             jacket,
             scroll_bpm: lane.chart.header.bpm,
+            constant_scroll: false,
             chart_has_bga: false,
             track_bga_opacity: 0.0,
             key_pressed: state.view.key_pressed(),

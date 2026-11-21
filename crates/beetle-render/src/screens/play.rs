@@ -54,6 +54,9 @@ pub struct PlayFrame<'a> {
     /// The BPM the scroll speed is set for: a note moves at `hi_speed` px/s
     /// at this BPM, faster above it and slower below (the hi-speed anchor).
     pub scroll_bpm: f64,
+    /// Notes scroll by time at `scroll_bpm`, not by beat: BPM changes and
+    /// stops do not change their speed (`SpeedAnchor::Constant`).
+    pub constant_scroll: bool,
     /// The chart has BGA images or videos (not just the stage image standing
     /// in behind the field).
     pub chart_has_bga: bool,
@@ -555,18 +558,16 @@ fn playfield(
     // STOP freezes them.
     let speed = l.hi_speed * s;
     let px_per_beat = speed as f64 * 60.0 / f.scroll_bpm.max(1.0);
-    let now_beat = f
-        .timing
-        .time_to_beat_position(note_clock(f.audio_time, f.visual_offset_ms));
+    let now_beat = scroll_position(f, note_clock(f.audio_time, f.visual_offset_ms));
     let y_at_beat = |beat: f64| judge_y - ((beat - now_beat) * px_per_beat) as f32;
-    let y_at = |time: f64| y_at_beat(f.timing.time_to_beat_position(time));
+    let y_at = |time: f64| y_at_beat(scroll_position(f, time));
 
     // Measure lines.
     c.push_clip(Rect::from_ltrb(field.x, field.y, field.right(), judge_y));
     let (beat_measure, _) = f.timing.time_to_beat(f.audio_time);
     let measure_line_alpha = if f.high_contrast { 180 } else { 100 };
     for measure in beat_measure.saturating_sub(1)..=f.chart.max_measure + 1 {
-        let y = y_at_beat(f.timing.beat_position(measure, 0.0));
+        let y = y_at_beat(scroll_of_beat(f, f.timing.beat_position(measure, 0.0)));
         if y < field.y {
             break;
         }
@@ -604,7 +605,7 @@ fn playfield(
     // instead of being hidden under the bar.
     for side_pass in [true, false] {
         for note in &f.notes[first..] {
-            if f.timing.time_to_beat_position(note.target_time_seconds) > now_beat + visible_beats {
+            if scroll_position(f, note.target_time_seconds) > now_beat + visible_beats {
                 break;
             }
             let lane = note.note_event.lane;
@@ -799,6 +800,25 @@ fn playfield(
     hit_bursts(c, sk, f, judge_y, s);
 }
 
+/// Where `time` sits on the scroll, in beats: the chart's beat, or under
+/// constant scroll the time counted in beats of `scroll_bpm`.
+fn scroll_position(f: &PlayFrame, time: f64) -> f64 {
+    if f.constant_scroll {
+        time * f.scroll_bpm.max(1.0) / 60.0
+    } else {
+        f.timing.time_to_beat_position(time)
+    }
+}
+
+/// Where the chart's `beat` sits on the scroll (`scroll_position`).
+fn scroll_of_beat(f: &PlayFrame, beat: f64) -> f64 {
+    if f.constant_scroll {
+        scroll_position(f, f.timing.beat_position_to_time(beat))
+    } else {
+        beat
+    }
+}
+
 /// BPM changes (B5): a line across the lanes like a measure line, in gold,
 /// and the new BPM beside the field on the side away from the gauge rail,
 /// both scrolling with the notes. Hidden under the lane cover.
@@ -808,9 +828,7 @@ fn bpm_marks(c: &mut Canvas, t: &mut TextEngine, f: &PlayFrame, field: Rect, rai
     let top = field.y + field.h * l.lane_cover_ratio.clamp(0.0, crate::skin::MAX_LANE_COVER);
     // The same scroll as `playfield`.
     let px_per_beat = (l.hi_speed * s) as f64 * 60.0 / f.scroll_bpm.max(1.0);
-    let now_beat = f
-        .timing
-        .time_to_beat_position(note_clock(f.audio_time, f.visual_offset_ms));
+    let now_beat = scroll_position(f, note_clock(f.audio_time, f.visual_offset_ms));
     let hair = s.max(1.0);
     let label_w = 34.0 * s;
     let label_x = if rail.x < field.x {
@@ -824,7 +842,7 @@ fn bpm_marks(c: &mut Canvas, t: &mut TextEngine, f: &PlayFrame, field: Rect, rai
         Align::Right
     };
     for (beat, from, bpm) in f.timing.bpm_changes() {
-        let y = judge_y - ((beat - now_beat) * px_per_beat) as f32;
+        let y = judge_y - ((scroll_of_beat(f, beat) - now_beat) * px_per_beat) as f32;
         if y > judge_y {
             continue;
         }
@@ -1119,7 +1137,11 @@ fn gear_strip(
     c.fill_rect(r, theme::BG);
     c.fill_rect(Rect::new(r.x, r.y, r.w, s.max(1.0)), theme::LINE);
     let bpm = f.timing.bpm_at_time(f.audio_time.max(0.0));
-    let px_per_sec = l.hi_speed * (bpm / f.scroll_bpm.max(1.0)) as f32;
+    let px_per_sec = if f.constant_scroll {
+        l.hi_speed
+    } else {
+        l.hi_speed * (bpm / f.scroll_bpm.max(1.0)) as f32
+    };
     let green = px_per_sec_to_green_ms(px_per_sec, l.lane_cover_ratio).round();
     let st = TextStyle::new(12.0 * s).bold();
     let text = r.inset_by(crate::canvas::Insets::new(8.0 * s, 0.0, 8.0 * s, 0.0));
@@ -2266,6 +2288,8 @@ mod tests {
                     jacket: None,
                     chart_has_bga: false,
                     scroll_bpm: 120.0,
+                    constant_scroll: false,
+                    constant_scroll: false,
                     layer: None,
                     track_bga_opacity: 0.3,
                     key_pressed: &keys,
@@ -2384,6 +2408,8 @@ mod tests {
                     jacket: None,
                     chart_has_bga: false,
                     scroll_bpm: 120.0,
+                    constant_scroll: false,
+                    constant_scroll: false,
                     layer: None,
                     track_bga_opacity: 0.0,
                     key_pressed: &keys,
@@ -2758,6 +2784,7 @@ mod tests {
                 jacket: None,
                 chart_has_bga: false,
                 scroll_bpm: 120.0,
+                constant_scroll: false,
                 layer: None,
                 track_bga_opacity: 0.5,
                 key_pressed: &[false; LANE_COUNT],
@@ -2881,6 +2908,7 @@ mod tests {
                 jacket: None,
                 chart_has_bga: false,
                 scroll_bpm: 120.0,
+                constant_scroll: false,
                 layer: None,
                 track_bga_opacity: 0.0,
                 key_pressed: &[false; LANE_COUNT],

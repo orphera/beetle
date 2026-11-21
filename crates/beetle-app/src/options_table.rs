@@ -614,6 +614,7 @@ pub fn speed_anchor_label(anchor: SpeedAnchor) -> &'static str {
         SpeedAnchor::Min => strings::SPEED_ANCHOR_MIN(),
         SpeedAnchor::Max => strings::SPEED_ANCHOR_MAX(),
         SpeedAnchor::Main => strings::SPEED_ANCHOR_MAIN(),
+        SpeedAnchor::Constant => strings::SPEED_ANCHOR_CONSTANT(),
     }
 }
 

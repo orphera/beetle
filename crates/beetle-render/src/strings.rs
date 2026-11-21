@@ -1149,6 +1149,10 @@ table! {
         ko "주 BPM",
         en "Main BPM",
         ja "メイン BPM";
+    pub SPEED_ANCHOR_CONSTANT =
+        ko "상수",
+        en "Constant",
+        ja "コンスタント";
     pub ROW_LANE_COVER =
         ko "레인 커버",
         en "Lane Cover",
