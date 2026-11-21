@@ -64,6 +64,8 @@ pub const MAX_RUN: u8 = 6;
 pub const BAR_SLOTS: u16 = 960;
 
 mod nn;
+mod side;
+pub use side::Side;
 
 /// How a chart is laid out again. Two arrangements that are equal give the
 /// same lanes; `key` writes each in one way only.
@@ -1220,6 +1222,25 @@ fn bar_turns(a: &Arrange, kind: Source, n: usize, groups: &[Group]) -> Vec<Optio
 /// left over when a group has more notes than free lanes (a long note
 /// holds its lane to its end). `jack_ms` is the shortest repeat on a lane
 /// when the arrangement has none (`j`). Groups are in time order.
+/// `arrange`, and the notes an 8K neural arrangement turns into long
+/// triggers (`side`, B42): their lanes are already the outer ones, and the
+/// caller makes each a long note ending where its `Side` says.
+pub fn arrange_with_sides(
+    a: &Arrange,
+    kind: Source,
+    jack_ms: u16,
+    groups: &[Group],
+) -> (Vec<Vec<Option<u8>>>, Vec<Side>) {
+    let mut lanes = arrange(a, kind, jack_ms, groups);
+    let r = resolve(a, kind, groups);
+    let sides = if r.nn && r.lanes == 8 {
+        side::sides(r.seed, groups, &mut lanes)
+    } else {
+        Vec::new()
+    };
+    (lanes, sides)
+}
+
 pub fn arrange(a: &Arrange, kind: Source, jack_ms: u16, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
     if a.nn {

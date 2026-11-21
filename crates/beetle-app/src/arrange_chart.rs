@@ -200,7 +200,15 @@ pub fn arrange_chart(
     let kind = Source::Keys {
         lanes: source.len() as u8,
     };
-    let lanes = chart_arrange::arrange(a, kind, default_jack_ms(difficulty), &groups);
+    let (lanes, sides) =
+        chart_arrange::arrange_with_sides(a, kind, default_jack_ms(difficulty), &groups);
+    // Long triggers (`Side`): where each one's note lets go.
+    let mut side_end: Vec<Option<(u32, f64)>> = vec![None; chart.notes.len()];
+    for sd in &sides {
+        let (g, until) = (&groups[sd.group], &groups[sd.until]);
+        let ms = g.ms as f64 + (until.ms - g.ms) as f64 * sd.frac;
+        side_end[members[sd.group][sd.note]] = Some(timing.time_to_beat(ms / 1000.0));
+    }
 
     // Each note's new lane; `None` plays by itself.
     let mut placed: Vec<Option<Lane>> = vec![None; chart.notes.len()];
@@ -216,6 +224,23 @@ pub fn arrange_chart(
             NoteType::Landmine => {}
             NoteType::LongNoteEnd => {}
             NoteType::Tap | NoteType::LongNoteStart => match (placed[i], end_of[i]) {
+                (Some(lane), _) if side_end[i].is_some() => {
+                    let Some((measure, fraction)) = side_end[i] else {
+                        continue;
+                    };
+                    let start = NoteEvent {
+                        lane,
+                        note_type: NoteType::LongNoteStart,
+                        ..n.clone()
+                    };
+                    out.notes.push(NoteEvent {
+                        measure,
+                        fraction,
+                        note_type: NoteType::LongNoteEnd,
+                        ..start.clone()
+                    });
+                    out.notes.push(start);
+                }
                 (Some(lane), end) => {
                     out.notes.push(NoteEvent { lane, ..n.clone() });
                     if let Some(e) = end {
@@ -352,6 +377,62 @@ mod tests {
             *out.entry(w.0).or_insert(0) += 1;
         }
         out
+    }
+
+    #[test]
+    fn an_8_key_neural_arrangement_holds_long_triggers_on_the_outer_lanes() {
+        // 32 bars of 7K eighths with a rest at the end of every other bar.
+        let mut text = String::from(
+            "#BPM 150
+#WAV01 a.wav
+",
+        );
+        for bar in 1..=32 {
+            for (k, ch) in ["11", "12", "13", "14", "15", "18", "19"]
+                .iter()
+                .enumerate()
+            {
+                let mut cells = String::new();
+                for i in 0..8 {
+                    let on = i % 7 == k && !(bar % 2 == 0 && i >= 5);
+                    cells += if on { "01" } else { "00" };
+                }
+                text += &format!(
+                    "#{bar:03}{ch}:{cells}
+"
+                );
+            }
+        }
+        let chart = parse_bms(&text).unwrap();
+        let timing = TimingModel::from_chart(&chart);
+        let mode = chart.detect_play_mode();
+        let lanes = arranged_mode(8).restricted_lanes().unwrap();
+        let outer = [lanes[0], lanes[7]];
+        let mut long = 0;
+        for seed in 0..10 {
+            let a = Arrange::parse(&format!("8k+nn2+s{seed}")).unwrap();
+            let out = arrange_chart(&chart, &timing, mode, Some(4), &a).unwrap();
+            assert_eq!(sounds(&out), sounds(&chart));
+            for &lane in lanes {
+                let mut held = false;
+                for n in out.notes.iter().filter(|n| n.lane == lane) {
+                    match n.note_type {
+                        NoteType::LongNoteStart => {
+                            assert!(!held && outer.contains(&lane));
+                            held = true;
+                            long += 1;
+                        }
+                        NoteType::LongNoteEnd => {
+                            assert!(held);
+                            held = false;
+                        }
+                        _ => assert!(!held, "a note under a long trigger"),
+                    }
+                }
+                assert!(!held);
+            }
+        }
+        assert!(long > 0, "some long triggers");
     }
 
     #[test]
