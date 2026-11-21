@@ -243,6 +243,7 @@ fn render_with(
             jacket: None,
             chart_has_bga: false,
             scroll_bpm: 120.0,
+            constant_scroll: false,
             layer: None,
             track_bga_opacity: 0.0,
             key_pressed: &keys,
