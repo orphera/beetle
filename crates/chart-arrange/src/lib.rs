@@ -44,8 +44,9 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
-//! | `nn6` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn5` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
-//! | `rule` | with `nn6`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
+//! | `nn7` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn6` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
+//! | `rule` | with `nn7`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
+//! | `sect` | the song in phrases of four bars (B45): drums keep one drum-to-lane layout through the song, a busier one in its loudest phrases; 8K triggers (`trig`) only on a phrase's first crash in its calmest phrases, on the half bars in the middle ones, on every accent in the loudest; a drum fill at a phrase's end runs across the lanes left to right. Returning bars are not turned (`vary`) |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -53,6 +54,9 @@
 //! | `mix<1-9>` | brings the other parts' notes onto the lanes where the part rests; more the higher |
 //! | `r<0-9>` | how much seeded noise goes into the costs; 0 none |
 //! | `s<seed>` | the seed (decimal); means nothing without `r` or `vary` |
+
+/// The 8K neural arrangement's long triggers (`side`, B42); off since B45.
+const SIDES_ON: bool = false;
 
 /// Lane counts an arrangement can have.
 pub const LANE_COUNTS: [u8; 3] = [4, 6, 8];
@@ -96,6 +100,8 @@ pub struct Arrange {
     pub trig: bool,
     pub even: bool,
     pub flip: bool,
+    /// The song in phrases (`sect`, B45).
+    pub sect: bool,
     /// The neural arrangement (`nn`): a network trained on hand-made 4K, 6K
     /// and 8K charts places the notes, drawn with `seed`; the other
     /// features mean nothing with it.
@@ -185,6 +191,9 @@ impl Arrange {
         if self.trig {
             self.edge = false;
         }
+        if self.sect {
+            self.vary = false;
+        }
         if !self.hand || self.run < 2 {
             self.run = 0;
         }
@@ -201,7 +210,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
-            (self.nn, "nn6"),
+            (self.nn, "nn7"),
             (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
@@ -219,6 +228,7 @@ impl Arrange {
             (self.trig, "trig"),
             (self.even, "even"),
             (self.flip, "flip"),
+            (self.sect, "sect"),
             (self.ln, "ln"),
         ] {
             if on {
@@ -268,7 +278,7 @@ impl Arrange {
                 "auto" => a.auto = true,
                 // "nn" to "nn4" are earlier models (before B38, B40, B41, B43), read
                 // as today's.
-                "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" => a.nn = true,
+                "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" | "nn7" => a.nn = true,
                 "rule" => a.rule = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
@@ -286,6 +296,7 @@ impl Arrange {
                 "trig" => a.trig = true,
                 "even" => a.even = true,
                 "flip" => a.flip = true,
+                "sect" => a.sect = true,
                 "ln" => a.ln = true,
                 _ => {
                     if let Some(m) = p.strip_prefix("run") {
@@ -329,6 +340,9 @@ pub enum Preset {
     Easy,
     /// `Flow` with the other parts' notes brought in where the part rests.
     Session,
+    /// `Flow` laid out by the song's phrases (`sect`): one drum layout,
+    /// triggers where the song is loud, fills across the lanes.
+    Song,
     /// The neural arrangement (`nn`).
     Neural,
     /// The neural arrangement with the rule costs mixed in (`nn+rule`).
@@ -336,8 +350,9 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 6] = [
+    pub const ALL: [Preset; 7] = [
         Preset::Flow,
+        Preset::Song,
         Preset::Alternate,
         Preset::Easy,
         Preset::Session,
@@ -352,6 +367,7 @@ impl Preset {
             Preset::Alternate => "alt",
             Preset::Easy => "easy",
             Preset::Session => "session",
+            Preset::Song => "song",
             Preset::Neural => "nn",
             Preset::NeuralRule => "nnr",
         }
@@ -396,6 +412,13 @@ impl Preset {
                 ..flow
             },
             Preset::Session => Arrange { mix: 5, ..flow },
+            Preset::Song => Arrange {
+                sect: true,
+                vary: false,
+                edge: false,
+                trig: true,
+                ..flow
+            },
             Preset::Neural => Arrange {
                 lanes,
                 nn: true,
@@ -1039,6 +1062,129 @@ fn flips(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Vec<bool>> {
     out
 }
 
+/// `sect`: where a group is in the song's phrases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sect {
+    /// 0 the calmest phrases (fewest notes, the bottom three tenths), 1
+    /// the middle, 2 the loudest (the top three tenths).
+    tier: u8,
+    /// In a drum fill: a bar of snare and tom hits unlike the one before.
+    fill: bool,
+    /// The first beat of a phrase, or of the bar after a fill.
+    start: bool,
+}
+
+/// `sect`: a drum's lane away from its own lanes.
+const SECT_PREFER: f64 = 300.0;
+
+/// Bars a phrase has (`sect`).
+const PHRASE_BARS: u32 = 4;
+
+/// `sect`: each group's place in the phrases. Without `sect`, every group is
+/// in a loud phrase and no fill (the arrangement is as before).
+fn sections(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Sect> {
+    let plain = Sect {
+        tier: 2,
+        fill: false,
+        start: false,
+    };
+    let mut out = vec![plain; groups.len()];
+    let own: Vec<usize> = (0..groups.len())
+        .filter(|&i| !groups[i].borrowed())
+        .collect();
+    let Some(&first) = own.first() else {
+        return out;
+    };
+    if !a.sect {
+        return out;
+    }
+    let b0 = groups[first].bar;
+    let phrase = |gi: usize| (groups[gi].bar.saturating_sub(b0) / PHRASE_BARS) as usize;
+    let count = phrase(*own.last().unwrap()) + 1;
+    let mut notes = vec![0usize; count];
+    for &gi in &own {
+        notes[phrase(gi)] += groups[gi].notes.len();
+    }
+    // A phrase's rank: the share of the phrases with fewer notes.
+    let tier: Vec<u8> = notes
+        .iter()
+        .map(|&c| {
+            let below = notes.iter().filter(|&&o| o < c).count() as f64;
+            let r = below / count.max(2).saturating_sub(1) as f64;
+            match () {
+                _ if c == 0 || r < 0.3 => 0,
+                _ if r >= 0.7 => 2,
+                _ => 1,
+            }
+        })
+        .collect();
+    let hashes = bar_hashes(kind, groups);
+    let is_fill_drum = |n: &Note| n.from.is_none() && matches!(n.origin, 1 | 3 | 4);
+    for &gi in &own {
+        let g = &groups[gi];
+        let p = phrase(gi);
+        let start = g.bar == b0 + p as u32 * PHRASE_BARS && g.slot == 0;
+        out[gi] = Sect {
+            tier: tier[p],
+            fill: false,
+            start,
+        };
+    }
+    if kind != Source::Drums {
+        return out;
+    }
+    // A fill: a bar with four snare and tom hits or more, two of them toms,
+    // unlike the bar before it. The bar after it starts a phrase.
+    let mut i = 0;
+    while i < own.len() {
+        let bar = groups[own[i]].bar;
+        let mut e = i;
+        while e < own.len() && groups[own[e]].bar == bar {
+            e += 1;
+        }
+        let hits = || own[i..e].iter().flat_map(|&gi| groups[gi].notes.iter());
+        let drums = hits().filter(|n| is_fill_drum(n)).count();
+        let toms = hits().filter(|n| is_fill_drum(n) && n.origin != 1).count();
+        let before = own[..i]
+            .iter()
+            .rev()
+            .find(|&&gi| groups[gi].bar + 1 == bar)
+            .map(|&gi| hashes[gi]);
+        if drums >= 4 && toms >= 2 && before != Some(hashes[own[i]]) {
+            for &gi in &own[i..e] {
+                if groups[gi].notes.iter().any(is_fill_drum) {
+                    out[gi].fill = true;
+                }
+            }
+            if let Some(&gi) = own.get(e) {
+                out[gi].start |= groups[gi].bar == bar + 1 && groups[gi].slot == 0;
+            }
+        }
+        i = e;
+    }
+    out
+}
+
+/// `sect`: the drums' own lanes in a loud phrase (`drum_lanes` elsewhere):
+/// the hi-hat to the right hand and the snare to the left, so a busy groove
+/// goes between the hands.
+fn loud_drum_lanes(lanes: u8) -> ([u8; 6], [u8; 6]) {
+    match lanes {
+        4 => ([2, 1, 0, 3, 3, 3], [3, 0, 1, 2, 2, 2]),
+        6 => ([4, 1, 2, 0, 3, 5], [5, 0, 3, 1, 2, 4]),
+        _ => ([5, 2, 4, 1, 3, 7], [6, 3, 3, 2, 4, 6]),
+    }
+}
+
+/// `sect`: whether an 8K accent may be a trigger in its phrase.
+fn sect_trigger(sect: &Sect, g: &Group) -> bool {
+    match sect.tier {
+        0 => sect.start,
+        1 => sect.start || g.strength() >= 3,
+        _ => true,
+    }
+}
+
 /// What `acc` and `even` do with a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Accent {
@@ -1300,7 +1446,9 @@ pub fn arrange_with_sides_and_sounds(
 ) -> (Vec<Vec<Option<u8>>>, Vec<Side>) {
     let mut lanes = arrange_with_sounds(a, kind, jack_ms, groups, sounds);
     let r = resolve(a, kind, groups);
-    let sides = if r.nn && r.lanes == 8 {
+    // The neural arrangement's long triggers (B42) are off (B45): they came
+    // where nothing in the song held.
+    let sides = if r.nn && r.lanes == 8 && SIDES_ON {
         side::sides(r.seed, groups, &mut lanes)
     } else {
         Vec::new()
@@ -1358,14 +1506,57 @@ fn search(
     let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
     let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
     let repeat_ms = (2.0 * jack).max(250.0) as i64;
-    let (home, alt) = drum_lanes(a.lanes);
+    let sects = sections(&a, kind, groups);
+    let layout = |gi: usize| {
+        if a.sect && sects[gi].tier == 2 {
+            loud_drum_lanes(a.lanes)
+        } else {
+            drum_lanes(a.lanes)
+        }
+    };
+    let homes: Vec<[u8; 6]> = (0..groups.len()).map(|gi| layout(gi).0).collect();
     let trig = a.trig && n == 8;
     let edge = a.edge && n == 8 && !trig;
     let outer = |l: usize| (edge || trig) && (l == 0 || l == n - 1);
 
     // Each note's liked lane (a fraction of a lane allowed), by group.
-    let mut liked = liked_lanes(&a, kind, n, groups, &home);
-    let figs = figures(&a, kind, n, groups, &mut liked);
+    let mut liked = liked_lanes(&a, kind, n, groups, &homes);
+    let mut figs = figures(&a, kind, n, groups, &mut liked);
+    // `sect`: a fill runs left to right over the inner lanes.
+    let mut gi = 0;
+    while gi < groups.len() {
+        if !sects[gi].fill {
+            gi += 1;
+            continue;
+        }
+        let mut e = gi;
+        while e < groups.len() && (sects[e].fill || groups[e].borrowed()) {
+            e += 1;
+        }
+        let (t0, t1) = (groups[gi].ms, groups[e - 1].ms);
+        let (lo, hi) = if n == 8 {
+            (1.0, 6.0)
+        } else {
+            (0.0, (n - 1) as f64)
+        };
+        for j in gi..e {
+            if !sects[j].fill {
+                continue;
+            }
+            let at = if t1 > t0 {
+                (groups[j].ms - t0) as f64 / (t1 - t0) as f64
+            } else {
+                0.0
+            };
+            for (like, note) in liked[j].iter_mut().zip(&groups[j].notes) {
+                if matches!(note.origin, 1 | 3 | 4) {
+                    *like = Some(lo + at * (hi - lo));
+                }
+            }
+            figs[j] = true;
+        }
+        gi = e;
+    }
     let play = played(&a, kind, groups);
     let turns = bar_turns(&a, kind, n, groups);
     for (likes, turn) in liked.iter_mut().zip(&turns) {
@@ -1483,10 +1674,18 @@ fn search(
         }
         let accents: Vec<bool> = ids
             .iter()
-            .map(|&i| (edge && accent(kind, g, i)) || (trig && trig_accent(kind, g, i)))
+            .map(|&i| {
+                (edge && accent(kind, g, i))
+                    || (trig && trig_accent(kind, g, i) && sect_trigger(&sects[gi], g))
+            })
             .collect();
         let fig = figs[gi];
-        let prefer = if fig { FIG } else { PREFER };
+        // `sect`: a drum keeps to its lanes; the song's layout is the point.
+        let prefer = match () {
+            _ if fig => FIG,
+            _ if a.sect && kind == Source::Drums => SECT_PREFER,
+            _ => PREFER,
+        };
         next.clear();
         for (si, s) in beam.iter().enumerate() {
             // Loads decayed to now.
@@ -1526,6 +1725,7 @@ fn search(
                 let mut target = liked[gi][i];
                 if kind == Source::Drums && a.stick && note.from.is_none() && !fig {
                     let d = note.origin.min(5) as usize;
+                    let (home, alt) = layout(gi);
                     // `flip`: the drum's two lanes are on the other side.
                     let side = |l: u8| if flips[gi][i] { n as u8 - 1 - l } else { l };
                     let (home, alt) = (side(home[d]), side(alt[d]));
@@ -1770,14 +1970,15 @@ fn liked_lanes(
     kind: Source,
     n: usize,
     groups: &[Group],
-    home: &[u8; 6],
+    homes: &[[u8; 6]],
 ) -> Vec<Vec<Option<f64>>> {
     let top = (n - 1) as f64;
     let none = |g: &Group| vec![None; g.notes.len()];
     match kind {
         Source::Drums => groups
             .iter()
-            .map(|g| {
+            .zip(homes)
+            .map(|(g, home)| {
                 if g.borrowed() {
                     return none(g);
                 }
@@ -1895,6 +2096,7 @@ mod tests {
             trig: false,
             even: true,
             flip: true,
+            sect: false,
             nn: false,
             rule: false,
             ln: true,
@@ -2244,7 +2446,7 @@ mod tests {
         );
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn6");
+        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn7");
     }
 
     #[test]
@@ -2252,10 +2454,10 @@ mod tests {
         let a = Arrange::parse("6k+nn+s12").unwrap();
         assert!(a.nn);
         assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn6+s12");
+        assert_eq!(a.key(), "6k+nn7+s12");
         let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
         for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn6+s12");
+            assert_eq!(noisy.for_part(kind).key(), "6k+nn7+s12");
         }
     }
 

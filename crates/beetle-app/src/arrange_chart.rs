@@ -430,7 +430,7 @@ mod tests {
             .collect();
         let (mut hit, mut stray, mut others) = (0, 0, 0);
         for seed in 0..5 {
-            let a = Arrange::parse(&format!("8k+nn6+s{seed}")).unwrap();
+            let a = Arrange::parse(&format!("8k+nn7+s{seed}")).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             for n in &out.notes {
                 let on_scratch = scratch.contains(&at(n));
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn an_8_key_neural_arrangement_holds_long_triggers_on_the_outer_lanes() {
+    fn an_8_key_neural_arrangement_makes_no_long_notes() {
         // 32 bars of 7K eighths with a rest at the end of every other bar.
         let mut text = String::from(
             "#BPM 150
@@ -484,7 +484,7 @@ mod tests {
         let outer = [lanes[0], lanes[7]];
         let mut long = 0;
         for seed in 0..10 {
-            let a = Arrange::parse(&format!("8k+nn6+s{seed}")).unwrap();
+            let a = Arrange::parse(&format!("8k+nn7+s{seed}")).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             assert_eq!(sounds(&out), sounds(&chart));
             for &lane in lanes {
@@ -506,7 +506,8 @@ mod tests {
                 assert!(!held);
             }
         }
-        assert!(long > 0, "some long triggers");
+        // Its long triggers are off (B45).
+        assert_eq!(long, 0);
     }
 
     #[test]

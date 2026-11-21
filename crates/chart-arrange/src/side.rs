@@ -205,11 +205,10 @@ mod tests {
         for seed in 0..20u64 {
             let mut a = Preset::Neural.arrange(8);
             a.seed = seed;
-            let (lanes, sides) = arrange_with_sides(&a, kind, 125, &gs);
-            assert_eq!(
-                (lanes.clone(), sides.clone()),
-                arrange_with_sides(&a, kind, 125, &gs)
-            );
+            // Off in the arrangement since B45; the function still works.
+            assert!(arrange_with_sides(&a, kind, 125, &gs).1.is_empty());
+            let mut lanes = arrange(&a, kind, 125, &gs);
+            let sides = super::sides(seed, &gs, &mut lanes);
             seen += sides.len();
             for s in &sides {
                 let l = lanes[s.group][s.note];

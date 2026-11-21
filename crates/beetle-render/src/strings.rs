@@ -1209,6 +1209,10 @@ table! {
         ko "세션",
         en "Session",
         ja "セッション";
+    pub VALUE_GFDM_SONG =
+        ko "곡 구성",
+        en "Song",
+        ja "曲構成";
     pub VALUE_GFDM_NN =
         ko "신경망",
         en "Neural",
@@ -1614,6 +1618,10 @@ table! {
         ko "세션: 흐름과 같고, GFDM 채보에서는 이 파트가 쉬는 곳에서 다른 파트의 노트도 쳐요.",
         en "Session: Flow, and on GFDM charts the other parts' notes come in where this part rests.",
         ja "セッション: 流れと同じで、GFDM の譜面ではこのパートが休むところで他のパートのノーツも演奏します。";
+    pub HELP_GFDM_PRESET_SONG =
+        ko "곡 구성: 흐름과 같지만 곡을 네 마디 프레이즈로 나눠요. 드럼은 곡 내내 같은 배치로 치고 가장 센 구간에서만 바쁜 배치로 바꾸며, 8K 트리거는 센 구간일수록 많아지고, 필인은 레인을 왼쪽에서 오른쪽으로 훑어요.",
+        en "Song: Flow, with the song in four-bar phrases. The drums keep one layout through the song and a busier one in its loudest parts; 8K triggers grow with the song, and fills sweep the lanes left to right.",
+        ja "曲構成: 流れと同じですが、曲を4小節のフレーズに分けます。ドラムは曲を通して同じ配置で、いちばん盛り上がる区間だけ忙しい配置に変え、8K のトリガーは盛り上がるほど増え、フィルはレーンを左から右へなぞります。";
     pub HELP_GFDM_PRESET_NN =
         ko "신경망: 사람이 만든 4K, 6K, 8K 채보로 학습한 신경망이 레인을 골라요. 다른 세부 설정은 쓰지 않고, 시드를 바꾸면 다른 채보가 나와요.",
         en "Neural: a network trained on hand-made 4K, 6K and 8K charts picks the lanes. The other settings are not used; another seed gives another chart.",
