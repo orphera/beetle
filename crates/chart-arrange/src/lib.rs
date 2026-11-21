@@ -44,6 +44,8 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
+//! | `nn2` | the neural arrangement: a network trained on hand-made charts picks the lanes (`nn` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
+//! | `rule` | with `nn2`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand, and (8K) a trigger on the same side as the last one |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -96,6 +98,10 @@ pub struct Arrange {
     /// and 8K charts places the notes, drawn with `seed`; the other
     /// features mean nothing with it.
     pub nn: bool,
+    /// With `nn`: the rule costs (a lane hit again too soon, long runs on
+    /// one hand, 8K triggers on one side) mixed into the network's scores
+    /// in a beam search (`rule`, B39).
+    pub rule: bool,
     /// Guitar and bass: a note whose sound is held long becomes a long note
     /// (`ln`); `auto` turns it on for them.
     pub ln: bool,
@@ -143,6 +149,8 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 nn: true,
+                rule: self.rule,
+                jack_ms: self.jack_ms.filter(|_| self.rule),
                 seed: self.seed,
                 ..Default::default()
             };
@@ -192,6 +200,7 @@ impl Arrange {
         }
         for (on, name) in [
             (self.nn, "nn2"),
+            (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
             (self.stick, "stick"),
@@ -257,6 +266,7 @@ impl Arrange {
                 "auto" => a.auto = true,
                 // "nn" is the first model (before B42), read as today's.
                 "nn" | "nn2" => a.nn = true,
+                "rule" => a.rule = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -318,15 +328,18 @@ pub enum Preset {
     Session,
     /// The neural arrangement (`nn`).
     Neural,
+    /// The neural arrangement with the rule costs mixed in (`nn+rule`).
+    NeuralRule,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 5] = [
+    pub const ALL: [Preset; 6] = [
         Preset::Flow,
         Preset::Alternate,
         Preset::Easy,
         Preset::Session,
         Preset::Neural,
+        Preset::NeuralRule,
     ];
 
     /// The name in `config.dat`.
@@ -337,6 +350,7 @@ impl Preset {
             Preset::Easy => "easy",
             Preset::Session => "session",
             Preset::Neural => "nn",
+            Preset::NeuralRule => "nnr",
         }
     }
 
@@ -382,6 +396,12 @@ impl Preset {
             Preset::Neural => Arrange {
                 lanes,
                 nn: true,
+                ..Default::default()
+            },
+            Preset::NeuralRule => Arrange {
+                lanes,
+                nn: true,
+                rule: true,
                 ..Default::default()
             },
         }
@@ -1244,6 +1264,10 @@ pub fn arrange_with_sides(
 pub fn arrange(a: &Arrange, kind: Source, jack_ms: u16, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
     if a.nn {
+        if a.rule {
+            let jack_ms = a.jack_ms.unwrap_or(jack_ms) as f64;
+            return nn::arrange_mixed(a.lanes, a.seed, groups, nn::Rules { jack_ms });
+        }
         return nn::arrange(a.lanes, a.seed, groups);
     }
     let (masks, lanes) = search(&a, kind, jack_ms, groups, &[]);
@@ -1814,6 +1838,7 @@ mod tests {
             even: true,
             flip: true,
             nn: false,
+            rule: false,
             ln: true,
             run: 3,
             jack_ms: Some(150),

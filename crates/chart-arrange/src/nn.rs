@@ -65,6 +65,196 @@ pub fn arrange(lanes: u8, seed: u64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     out
 }
 
+/// Rule costs mixed into the network's scores (`rule`, B39).
+#[derive(Debug, Clone, Copy)]
+pub struct Rules {
+    /// The shortest time between two hits on one lane, ms.
+    pub jack_ms: f64,
+}
+
+/// Paths kept from group to group.
+const BEAM: usize = 4;
+/// Ways kept per path while a group's notes are placed one by one.
+const WIDTH: usize = 3;
+/// A lane hit again sooner than `jack_ms`: this, and up to as much again
+/// the sooner it is.
+const JACK: f64 = 2.0;
+/// Quick groups (closer than `RUN_MS`) on one hand: free up to `RUN_FREE`,
+/// then this much for each more.
+const RUN: f64 = 0.7;
+const RUN_FREE: u32 = 2;
+const RUN_MS: f64 = 200.0;
+/// 8K: a trigger on the same outer lane as the last one costs this; one on
+/// the other side (or the first) gains `TRIG_OTHER`, as the search would
+/// otherwise keep the network's likelier inner lanes and drop triggers.
+const TRIG_SAME: f64 = 0.8;
+const TRIG_OTHER: f64 = 0.4;
+
+#[derive(Clone)]
+struct Path {
+    st: State,
+    /// The network's log odds less the rule costs, with the draw's noise.
+    score: f64,
+    node: usize,
+    /// The hand of the last group (0 left, 1 right, 2 both) and its ms.
+    hand: u8,
+    hand_ms: f64,
+    /// Quick groups in a row on that hand.
+    run: u32,
+    /// The outer lane of the last trigger played alone.
+    trig: Option<usize>,
+}
+
+fn hand_of(lanes: impl Iterator<Item = usize>, half: usize) -> u8 {
+    let (mut left, mut right) = (false, false);
+    for l in lanes {
+        left |= l < half;
+        right |= l >= half;
+    }
+    match (left, right) {
+        (true, false) => 0,
+        (false, true) => 1,
+        _ => 2,
+    }
+}
+
+/// `arrange` with the rules: a beam search where each lane's score is the
+/// network's log odds less the rule costs, plus Gumbel noise from the seed
+/// (with one path this is the plain draw from those odds).
+pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Vec<Vec<Option<u8>>> {
+    let n = (lanes as usize).clamp(2, MAX_LANES);
+    let half = n / 2;
+    let mut rng = SplitMix64::new(seed);
+    let mut gumbel = || -(-(rng.next_unit().max(1e-300)).ln()).ln();
+    // (parent, row), a node per group a path went through.
+    let mut nodes: Vec<(usize, Vec<Option<u8>>)> = Vec::with_capacity(groups.len() * BEAM);
+    let mut beam = vec![Path {
+        st: State::new(n),
+        score: 0.0,
+        node: usize::MAX,
+        hand: 2,
+        hand_ms: f64::NEG_INFINITY,
+        run: 0,
+        trig: None,
+    }];
+    for g in groups {
+        if g.borrowed() {
+            for p in beam.iter_mut() {
+                nodes.push((p.node, vec![None; g.notes.len()]));
+                p.node = nodes.len() - 1;
+            }
+            continue;
+        }
+        let t = g.ms as f64;
+        let beat = g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64;
+        // (score, path, lanes)
+        let mut cands: Vec<(f64, usize, Vec<Option<u8>>)> = Vec::new();
+        for (pi, p) in beam.iter().enumerate() {
+            let mut parts: Vec<(f64, Vec<Option<u8>>)> = vec![(p.score, Vec::new())];
+            for (i, note) in g.notes.iter().enumerate() {
+                let hold = note.hold_ms as f64;
+                let mut grown = Vec::new();
+                for (sc, row) in &parts {
+                    let chosen: Vec<usize> = row.iter().flatten().map(|&l| l as usize).collect();
+                    let (x, mask) = p.st.features(t, beat, g.notes.len(), i, hold, &chosen);
+                    if !mask.iter().any(|&m| m) {
+                        let mut r = row.clone();
+                        r.push(None);
+                        grown.push((*sc, r));
+                        continue;
+                    }
+                    let mut s = [f64::NEG_INFINITY; MAX_LANES];
+                    for l in 0..MAX_LANES {
+                        if mask[l] {
+                            s[l] = score(&x[l]) as f64 / TEMPERATURE;
+                        }
+                    }
+                    let mx = s.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                    let lse = mx
+                        + s.iter()
+                            .filter(|v| v.is_finite())
+                            .map(|v| (v - mx).exp())
+                            .sum::<f64>()
+                            .ln();
+                    let outer_taken = chosen.iter().any(|&c| c == 0 || c == n - 1);
+                    for l in (0..MAX_LANES).filter(|&l| mask[l]) {
+                        let mut cost = 0.0;
+                        if let Some(lt) = p.st.last_t[l] {
+                            let dt = t - lt;
+                            if dt < rules.jack_ms {
+                                cost += JACK * (2.0 - dt / rules.jack_ms);
+                            }
+                        }
+                        if n == 8 && (l == 0 || l == n - 1) && !outer_taken {
+                            match p.trig {
+                                Some(o) if o == l => cost += TRIG_SAME,
+                                _ => cost -= TRIG_OTHER,
+                            }
+                        }
+                        let mut r = row.clone();
+                        r.push(Some(l as u8));
+                        grown.push((sc + s[l] - lse - cost + gumbel(), r));
+                    }
+                }
+                grown.sort_by(|a, b| b.0.total_cmp(&a.0));
+                grown.truncate(WIDTH);
+                parts = grown;
+            }
+            for (mut sc, row) in parts {
+                let hand = hand_of(row.iter().flatten().map(|&l| l as usize), half);
+                if hand < 2 && hand == p.hand && t - p.hand_ms < RUN_MS && p.run + 1 > RUN_FREE {
+                    sc -= RUN * (p.run + 1 - RUN_FREE) as f64;
+                }
+                cands.push((sc, pi, row));
+            }
+        }
+        cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+        cands.truncate(BEAM);
+        beam = cands
+            .into_iter()
+            .map(|(sc, pi, row)| {
+                let mut p = beam[pi].clone();
+                let placed: Vec<(usize, f64)> = row
+                    .iter()
+                    .zip(&g.notes)
+                    .filter_map(|(l, nt)| l.map(|l| (l as usize, nt.hold_ms as f64)))
+                    .collect();
+                p.st.place(t, beat, &placed);
+                if !placed.is_empty() {
+                    let hand = hand_of(placed.iter().map(|&(l, _)| l), half);
+                    p.run = if hand < 2 && hand == p.hand && t - p.hand_ms < RUN_MS {
+                        p.run + 1
+                    } else {
+                        1
+                    };
+                    p.hand = hand;
+                    p.hand_ms = t;
+                }
+                let mut outs = placed
+                    .iter()
+                    .map(|&(l, _)| l)
+                    .filter(|&l| n == 8 && (l == 0 || l == n - 1));
+                if let (Some(l), None) = (outs.next(), outs.next()) {
+                    p.trig = Some(l);
+                }
+                p.score = sc;
+                nodes.push((p.node, row));
+                p.node = nodes.len() - 1;
+                p
+            })
+            .collect();
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    let mut at = beam[0].node;
+    while at != usize::MAX {
+        let (parent, row) = std::mem::take(&mut nodes[at]);
+        out.push(row);
+        at = parent;
+    }
+    out.reverse();
+    out
+}
+
 /// A lane drawn from the softmax of `s` over the free lanes.
 fn draw(s: &[f64; MAX_LANES], mask: &[bool; MAX_LANES], rng: &mut SplitMix64) -> usize {
     let mx = (0..MAX_LANES)
@@ -116,6 +306,7 @@ fn score(x: &[f32; FEATURES]) -> f32 {
 }
 
 /// What was placed so far.
+#[derive(Clone)]
 struct State {
     n: usize,
     last_t: [Option<f64>; MAX_LANES],
@@ -286,7 +477,10 @@ impl State {
         if self.prev.len() > 2 {
             self.prev.remove(0);
         }
-        self.beats.insert((beat * 48.0).round() as i64, lanes);
+        let b48 = (beat * 48.0).round() as i64;
+        // Only eight beats back are read.
+        self.beats.retain(|&k, _| k >= b48 - 8 * 48);
+        self.beats.insert(b48, lanes);
     }
 }
 
@@ -389,5 +583,51 @@ mod tests {
         let gs = sample();
         assert_eq!(arrange(6, 3, &gs), arrange(6, 3, &gs));
         assert_ne!(arrange(6, 3, &gs), arrange(6, 4, &gs));
+    }
+
+    /// 8K sixteenths, one note each: the plain network often hits a lane
+    /// again a sixteenth later and keeps its triggers on one side; the rules
+    /// cut both down, and the same seed still gives the same chart.
+    #[test]
+    fn rules_cut_quick_repeats_and_one_sided_triggers() {
+        let gs: Vec<Group> = (0..256u32)
+            .map(|i| Group {
+                ms: i as i64 * 125,
+                bar: i / 16,
+                slot: (i % 16 * 60) as u16,
+                accent: 0,
+                notes: vec![Note {
+                    origin: 0,
+                    key: 0,
+                    ticks: 0,
+                    hold_ms: 0,
+                    from: None,
+                }],
+            })
+            .collect();
+        let rules = Rules { jack_ms: 250.0 };
+        let stats = |out: &[Vec<Option<u8>>]| {
+            let lanes: Vec<u8> = out.iter().map(|r| r[0].unwrap()).collect();
+            let jacks = lanes.windows(2).filter(|w| w[0] == w[1]).count();
+            let trigs: Vec<u8> = lanes
+                .iter()
+                .copied()
+                .filter(|&l| l == 0 || l == 7)
+                .collect();
+            let same = trigs.windows(2).filter(|w| w[0] == w[1]).count();
+            (jacks, same, trigs.len())
+        };
+        let (mut plain, mut mixed) = ((0, 0), (0, 0));
+        for seed in 0..8 {
+            let a = stats(&arrange(8, seed, &gs));
+            let m = arrange_mixed(8, seed, &gs, rules);
+            assert_eq!(m, arrange_mixed(8, seed, &gs, rules));
+            let b = stats(&m);
+            assert!(b.2 > 0);
+            plain = (plain.0 + a.0, plain.1 + a.1);
+            mixed = (mixed.0 + b.0, mixed.1 + b.1);
+        }
+        assert!(mixed.0 * 2 < plain.0, "{plain:?} {mixed:?}");
+        assert!(mixed.1 < plain.1, "{plain:?} {mixed:?}");
     }
 }
