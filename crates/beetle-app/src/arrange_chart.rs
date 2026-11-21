@@ -401,6 +401,59 @@ mod tests {
     }
 
     #[test]
+    fn an_iidx_scratch_becomes_the_8_key_trigger() {
+        // 16 bars of 7K eighths, a scratch on every half bar.
+        let mut text = String::from("#BPM 150\n#WAV01 a.wav\n");
+        for bar in 1..=16 {
+            for (k, ch) in ["11", "12", "13", "14", "15", "18", "19"]
+                .iter()
+                .enumerate()
+            {
+                let cells: String = (0..8)
+                    .map(|i| if i % 7 == k { "01" } else { "00" })
+                    .collect();
+                text += &format!("#{bar:03}{ch}:{cells}\n");
+            }
+            text += &format!("#{bar:03}16:0100\n");
+        }
+        let chart = parse_bms(&text).unwrap();
+        let timing = TimingModel::from_chart(&chart);
+        let mode = chart.detect_play_mode();
+        let lanes = arranged_mode(8).restricted_lanes().unwrap();
+        let outer = [lanes[0], lanes[7]];
+        let at = |n: &NoteEvent| (n.measure, (n.fraction * 8.0).round() as u32);
+        let scratch: Vec<_> = chart
+            .notes
+            .iter()
+            .filter(|n| matches!(n.lane, Lane::Scratch))
+            .map(at)
+            .collect();
+        let (mut hit, mut stray, mut others) = (0, 0, 0);
+        for seed in 0..5 {
+            let a = Arrange::parse(&format!("8k+nn6+s{seed}")).unwrap();
+            let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
+            for n in &out.notes {
+                let on_scratch = scratch.contains(&at(n));
+                let is_outer = outer.contains(&n.lane);
+                match (on_scratch, is_outer) {
+                    (true, true) => hit += 1,
+                    (false, true) => stray += 1,
+                    (false, false) => others += 1,
+                    _ => {}
+                }
+            }
+        }
+        // Each scratch takes an outer lane; nothing else does (but long
+        // triggers, which may start on any note).
+        assert!(
+            hit >= scratch.len() * 5 * 9 / 10,
+            "{hit} of {}",
+            scratch.len() * 5
+        );
+        assert!(stray * 20 < others, "{stray} stray of {others}");
+    }
+
+    #[test]
     fn an_8_key_neural_arrangement_holds_long_triggers_on_the_outer_lanes() {
         // 32 bars of 7K eighths with a rest at the end of every other bar.
         let mut text = String::from(
@@ -431,7 +484,7 @@ mod tests {
         let outer = [lanes[0], lanes[7]];
         let mut long = 0;
         for seed in 0..10 {
-            let a = Arrange::parse(&format!("8k+nn5+s{seed}")).unwrap();
+            let a = Arrange::parse(&format!("8k+nn6+s{seed}")).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             assert_eq!(sounds(&out), sounds(&chart));
             for &lane in lanes {

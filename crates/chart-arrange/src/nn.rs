@@ -45,6 +45,13 @@ const OUTER: f32 = 0.75;
 /// an easy chart nearly every note is on a beat and would be one.
 const OUTER_GFDM: f32 = -2.0;
 const GFDM_SHARE: f64 = 0.2;
+/// 8K: the outer lanes raised this much for the notes that are triggers by
+/// nature (`crate::trig_pref`: a cymbal, a keyboard chart's scratch), always.
+const PREF: f32 = -3.0;
+/// GFDM: a drum or guitar stream keeps one rhythm bar after bar, so the
+/// phrase memory (B40) would hand every note the lanes of the last and lock
+/// it into a short loop. GFDM charts go without it, drawn hotter.
+const GFDM_TEMPERATURE: f64 = 0.8;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
@@ -60,6 +67,7 @@ pub fn arrange(
     let mut rng = SplitMix64::new(seed);
     let mut out = Vec::with_capacity(groups.len());
     let ctx = Context::new(groups, kind, sounds);
+    st.memory = !ctx.gfdm;
     for (gi, g) in groups.iter().enumerate() {
         if g.borrowed() {
             out.push(vec![None; g.notes.len()]);
@@ -83,7 +91,7 @@ pub fn arrange(
             let mut s = [f64::NEG_INFINITY; MAX_LANES];
             for l in 0..MAX_LANES {
                 if mask[l] {
-                    s[l] = lane_score(&x[l], l, n, ctx.outer(&st)) as f64 / TEMPERATURE;
+                    s[l] = lane_score(&x[l], l, n, ctx.outer(&st, gi, i)) as f64 / ctx.temperature;
                 }
             }
             trig_sides(&mut s, &mask, st.last_trig, n);
@@ -164,7 +172,10 @@ pub fn arrange_mixed(
     // (parent, row), a node per group a path went through.
     let mut nodes: Vec<(usize, Vec<Option<u8>>)> = Vec::with_capacity(groups.len() * BEAM);
     let mut beam = vec![Path {
-        st: State::new(n),
+        st: State {
+            memory: !ctx.gfdm,
+            ..State::new(n)
+        },
         score: 0.0,
         node: usize::MAX,
         hand: 2,
@@ -207,7 +218,8 @@ pub fn arrange_mixed(
                     let mut s = [f64::NEG_INFINITY; MAX_LANES];
                     for l in 0..MAX_LANES {
                         if mask[l] {
-                            s[l] = lane_score(&x[l], l, n, ctx.outer(&p.st)) as f64 / TEMPERATURE;
+                            s[l] = lane_score(&x[l], l, n, ctx.outer(&p.st, gi, i)) as f64
+                                / ctx.temperature;
                         }
                     }
                     trig_sides(&mut s, &mask, p.st.last_trig, n);
@@ -416,6 +428,8 @@ struct State {
     /// Notes placed, and of them on the outer lanes of 8K.
     placed: usize,
     outer: usize,
+    /// Whether the phrase memory is read (not for GFDM).
+    memory: bool,
 }
 
 /// A key sound's last lane is remembered this many beats.
@@ -447,6 +461,9 @@ struct Context {
     trig_ok: Vec<Vec<bool>>,
     /// A GFDM chart (`OUTER_GFDM`).
     gfdm: bool,
+    /// 8K: the notes that are triggers by nature (`crate::trig_pref`).
+    trig_pref: Vec<Vec<bool>>,
+    temperature: f64,
 }
 
 /// A note's key sound (B41): its id (0 none), its measures' ranks among the
@@ -552,12 +569,25 @@ impl Context {
                     .collect()
             })
             .collect();
+        let trig_pref: Vec<Vec<bool>> = groups
+            .iter()
+            .map(|g| {
+                (0..g.notes.len())
+                    .map(|i| crate::trig_pref(kind, g, i))
+                    .collect()
+            })
+            .collect();
+        // A keyboard chart with a scratch: the scratch is its trigger.
+        let scratch = from.is_some() && trig_pref.iter().flatten().any(|&p| p);
         let trig_ok = groups
             .iter()
             .zip(&keys)
-            .map(|(g, ks): (&Group, &Vec<NoteKey>)| {
+            .zip(&trig_pref)
+            .map(|((g, ks), pref): ((&Group, &Vec<NoteKey>), &Vec<bool>)| {
                 (0..g.notes.len())
-                    .map(|i| crate::trig_ok(kind, g, i, ks[i].1.map(|r| r[0])))
+                    .map(|i| {
+                        pref[i] || (!scratch && crate::trig_ok(kind, g, i, ks[i].1.map(|r| r[0])))
+                    })
                     .collect()
             })
             .collect();
@@ -567,12 +597,20 @@ impl Context {
             keys,
             trig_ok,
             gfdm: from.is_none(),
+            trig_pref,
+            temperature: if from.is_some() {
+                TEMPERATURE
+            } else {
+                GFDM_TEMPERATURE
+            },
         }
     }
 
     /// 8K: what is taken off the outer lanes' scores now.
-    fn outer(&self, st: &State) -> f32 {
-        if self.gfdm && (st.outer as f64) < GFDM_SHARE * st.placed.max(1) as f64 {
+    fn outer(&self, st: &State, gi: usize, i: usize) -> f32 {
+        if self.trig_pref[gi][i] {
+            PREF
+        } else if self.gfdm && (st.outer as f64) < GFDM_SHARE * st.placed.max(1) as f64 {
             OUTER_GFDM
         } else {
             OUTER
@@ -617,6 +655,7 @@ impl State {
             key_lane: HashMap::new(),
             placed: 0,
             outer: 0,
+            memory: true,
         }
     }
 
@@ -662,7 +701,11 @@ impl State {
                 .filter(|(b, _)| beat - b <= MEM_BEATS)
                 .map(|(_, lanes)| lanes.clone())
         };
-        let mr = look(&self.mem_r, Some(&kr));
+        let mr = if self.memory {
+            look(&self.mem_r, Some(&kr))
+        } else {
+            None
+        };
         let mo = look(&self.mem_o, ko.as_ref());
         self.cur = Cur {
             origins: origins.to_vec(),

@@ -44,8 +44,8 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
-//! | `nn5` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn4` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
-//! | `rule` | with `nn5`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
+//! | `nn6` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn5` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
+//! | `rule` | with `nn6`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -201,7 +201,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
-            (self.nn, "nn5"),
+            (self.nn, "nn6"),
             (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
@@ -268,7 +268,7 @@ impl Arrange {
                 "auto" => a.auto = true,
                 // "nn" to "nn4" are earlier models (before B38, B40, B41, B43), read
                 // as today's.
-                "nn" | "nn2" | "nn3" | "nn4" | "nn5" => a.nn = true,
+                "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" => a.nn = true,
                 "rule" => a.rule = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
@@ -1194,6 +1194,17 @@ fn trig_ok(kind: Source, g: &Group, i: usize, loud: Option<f64>) -> bool {
             None => true,
             Some(r) => strength >= 2 || n.hold_ms > 0 || r >= 0.5,
         },
+    }
+}
+
+/// 8K neural arrangement: whether note `i` of `g` is a trigger by nature:
+/// a cymbal, or a keyboard chart's scratch (the leftmost note of a group with
+/// one, `Group::accent`).
+fn trig_pref(kind: Source, g: &Group, i: usize) -> bool {
+    match g.notes[i].from.unwrap_or(kind) {
+        Source::Drums => g.notes[i].origin == 5,
+        Source::Keys { .. } => g.accent >= 2 && leftmost(g, i),
+        Source::Strings => false,
     }
 }
 
@@ -2233,7 +2244,7 @@ mod tests {
         );
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn5");
+        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn6");
     }
 
     #[test]
@@ -2241,10 +2252,10 @@ mod tests {
         let a = Arrange::parse("6k+nn+s12").unwrap();
         assert!(a.nn);
         assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn5+s12");
+        assert_eq!(a.key(), "6k+nn6+s12");
         let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
         for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn5+s12");
+            assert_eq!(noisy.for_part(kind).key(), "6k+nn6+s12");
         }
     }
 
