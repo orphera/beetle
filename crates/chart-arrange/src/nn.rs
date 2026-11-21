@@ -41,7 +41,10 @@ const OUTER: f32 = 0.75;
 /// 8K GFDM: the outer lanes raised instead, for the notes `trig_ok` lets
 /// through (snares, cymbals, strong kicks; guitar accents). The network
 /// learned triggers from DJMAX key charts and seldom gives them to drums.
+/// Only while the triggers so far are under `GFDM_SHARE` of the notes: in
+/// an easy chart nearly every note is on a beat and would be one.
 const OUTER_GFDM: f32 = -2.0;
+const GFDM_SHARE: f64 = 0.2;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
@@ -80,7 +83,7 @@ pub fn arrange(
             let mut s = [f64::NEG_INFINITY; MAX_LANES];
             for l in 0..MAX_LANES {
                 if mask[l] {
-                    s[l] = lane_score(&x[l], l, n, ctx.outer) as f64 / TEMPERATURE;
+                    s[l] = lane_score(&x[l], l, n, ctx.outer(&st)) as f64 / TEMPERATURE;
                 }
             }
             trig_sides(&mut s, &mask, st.last_trig, n);
@@ -204,7 +207,7 @@ pub fn arrange_mixed(
                     let mut s = [f64::NEG_INFINITY; MAX_LANES];
                     for l in 0..MAX_LANES {
                         if mask[l] {
-                            s[l] = lane_score(&x[l], l, n, ctx.outer) as f64 / TEMPERATURE;
+                            s[l] = lane_score(&x[l], l, n, ctx.outer(&p.st)) as f64 / TEMPERATURE;
                         }
                     }
                     trig_sides(&mut s, &mask, p.st.last_trig, n);
@@ -410,6 +413,9 @@ struct State {
     /// (beat, lane).
     prev_keys: Vec<u16>,
     key_lane: HashMap<u16, (f64, usize)>,
+    /// Notes placed, and of them on the outer lanes of 8K.
+    placed: usize,
+    outer: usize,
 }
 
 /// A key sound's last lane is remembered this many beats.
@@ -439,8 +445,8 @@ struct Context {
     keys: Vec<Vec<NoteKey>>,
     /// 8K: each note may be a trigger (`crate::trig_ok`).
     trig_ok: Vec<Vec<bool>>,
-    /// 8K: taken off the outer lanes' scores.
-    outer: f32,
+    /// A GFDM chart (`OUTER_GFDM`).
+    gfdm: bool,
 }
 
 /// A note's key sound (B41): its id (0 none), its measures' ranks among the
@@ -560,7 +566,16 @@ impl Context {
             at,
             keys,
             trig_ok,
-            outer: if from.is_some() { OUTER } else { OUTER_GFDM },
+            gfdm: from.is_none(),
+        }
+    }
+
+    /// 8K: what is taken off the outer lanes' scores now.
+    fn outer(&self, st: &State) -> f32 {
+        if self.gfdm && (st.outer as f64) < GFDM_SHARE * st.placed.max(1) as f64 {
+            OUTER_GFDM
+        } else {
+            OUTER
         }
     }
 
@@ -600,6 +615,8 @@ impl State {
             last_trig: None,
             prev_keys: Vec::new(),
             key_lane: HashMap::new(),
+            placed: 0,
+            outer: 0,
         }
     }
 
@@ -866,6 +883,10 @@ impl State {
     /// `placed`: (lane, hold ms, the note's index in the group).
     fn place(&mut self, t: f64, beat: f64, placed: &[(usize, f64, usize)]) {
         let mut lanes = Vec::with_capacity(placed.len());
+        self.placed += placed.len();
+        if self.n == 8 {
+            self.outer += placed.iter().filter(|p| p.0 == 0 || p.0 == 7).count();
+        }
         for &(l, hold, _) in placed {
             self.last_t[l] = Some(t);
             self.end[l] = if hold > 0.0 {
