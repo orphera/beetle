@@ -410,7 +410,7 @@ mod tests {
         let outer = [lanes[0], lanes[7]];
         let mut long = 0;
         for seed in 0..10 {
-            let a = Arrange::parse(&format!("8k+nn2+s{seed}")).unwrap();
+            let a = Arrange::parse(&format!("8k+nn3+s{seed}")).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a).unwrap();
             assert_eq!(sounds(&out), sounds(&chart));
             for &lane in lanes {

@@ -44,8 +44,8 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
-//! | `nn2` | the neural arrangement: a network trained on hand-made charts picks the lanes (`nn` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
-//! | `rule` | with `nn2`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand, and (8K) a trigger on the same side as the last one |
+//! | `nn3` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart (`nn`, `nn2` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
+//! | `rule` | with `nn3`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -99,7 +99,7 @@ pub struct Arrange {
     /// features mean nothing with it.
     pub nn: bool,
     /// With `nn`: the rule costs (a lane hit again too soon, long runs on
-    /// one hand, 8K triggers on one side) mixed into the network's scores
+    /// one hand) mixed into the network's scores
     /// in a beam search (`rule`, B39).
     pub rule: bool,
     /// Guitar and bass: a note whose sound is held long becomes a long note
@@ -199,7 +199,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
-            (self.nn, "nn2"),
+            (self.nn, "nn3"),
             (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
@@ -264,8 +264,9 @@ impl Arrange {
         for p in parts {
             match p {
                 "auto" => a.auto = true,
-                // "nn" is the first model (before B42), read as today's.
-                "nn" | "nn2" => a.nn = true,
+                // "nn" and "nn2" are earlier models (before B38, B40), read
+                // as today's.
+                "nn" | "nn2" | "nn3" => a.nn = true,
                 "rule" => a.rule = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
@@ -1264,11 +1265,16 @@ pub fn arrange_with_sides(
 pub fn arrange(a: &Arrange, kind: Source, jack_ms: u16, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
     if a.nn {
+        // A keyboard chart's notes keep their lanes in `origin`.
+        let from = match kind {
+            Source::Keys { lanes } => Some(lanes),
+            _ => None,
+        };
         if a.rule {
             let jack_ms = a.jack_ms.unwrap_or(jack_ms) as f64;
-            return nn::arrange_mixed(a.lanes, a.seed, groups, nn::Rules { jack_ms });
+            return nn::arrange_mixed(a.lanes, a.seed, groups, from, nn::Rules { jack_ms });
         }
-        return nn::arrange(a.lanes, a.seed, groups);
+        return nn::arrange(a.lanes, a.seed, groups, from);
     }
     let (masks, lanes) = search(&a, kind, jack_ms, groups, &[]);
     if !a.motif {
@@ -2186,7 +2192,7 @@ mod tests {
         );
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn2");
+        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn3");
     }
 
     #[test]
@@ -2194,10 +2200,10 @@ mod tests {
         let a = Arrange::parse("6k+nn+s12").unwrap();
         assert!(a.nn);
         assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn2+s12");
+        assert_eq!(a.key(), "6k+nn3+s12");
         let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
         for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn2+s12");
+            assert_eq!(noisy.for_part(kind).key(), "6k+nn3+s12");
         }
     }
 

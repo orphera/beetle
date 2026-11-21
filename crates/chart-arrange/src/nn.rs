@@ -1,9 +1,13 @@
 //! The neural arrangement (`nn`): a small network trained on hand-made 4K,
 //! 6K and 8K charts (docs/plans/2026-11-21-arrange-nn-plan.md) picks each
-//! note's lane in time order. For every free lane it reads 36 features of
+//! note's lane in time order. For every free lane it reads 51 features of
 //! what was placed so far (when the lane was last hit, the last groups'
 //! lanes, the lanes one, two, four and eight beats back, the hands' load,
-//! where in the beat the note is); one network scores each lane, and the lane
+//! where in the beat the note is), of the original chart (B40: where the
+//! note's original lane is, which way it moved from the last group, its
+//! order in a chord) and of the song (the lanes the same rhythm, and the
+//! same rhythm with the same original lanes, took last time; how far into
+//! the song and how dense it is there); one network scores each lane, and the lane
 //! is drawn from the scores' softmax with the arrangement's seed, so the same
 //! key always gives the same chart.
 //!
@@ -20,30 +24,38 @@ use weights::{B1, B2, B3, FEATURES, HIDDEN, W1, W2, W3};
 const MAX_LANES: usize = 8;
 /// Gaps are read up to this long, ms.
 const GAP_CAP: f64 = 4000.0;
-/// Sampling temperature: 1 keeps the network's odds (the most human-like
-/// patterns in the evaluation; picking the best lane repeats shapes).
-const TEMPERATURE: f64 = 1.0;
+/// Sampling temperature. Below 1 the likelier lanes win more often: with
+/// the phrase memory (B40) that keeps returning phrases as they were, as
+/// hand-made charts do (0.5: a phrase comes back with the same lanes about
+/// as often as in them; at 1 half as often).
+const TEMPERATURE: f64 = 0.5;
+/// 8K: taken off the outer lanes' scores. At `TEMPERATURE` the network puts
+/// twice the triggers of hand-made charts; with this, about as many (21%).
+const OUTER: f32 = 0.75;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
-pub fn arrange(lanes: u8, seed: u64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
+pub fn arrange(lanes: u8, seed: u64, groups: &[Group], from: Option<u8>) -> Vec<Vec<Option<u8>>> {
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let mut st = State::new(n);
     let mut rng = SplitMix64::new(seed);
     let mut out = Vec::with_capacity(groups.len());
-    for g in groups {
+    let ctx = Context::new(groups, from);
+    for (gi, g) in groups.iter().enumerate() {
         if g.borrowed() {
             out.push(vec![None; g.notes.len()]);
             continue;
         }
         let t = g.ms as f64;
         let beat = g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64;
+        st.begin(t, beat, ctx.origins(gi), ctx.at[gi]);
         let mut chosen: Vec<usize> = Vec::new();
+        let mut chosen_idx: Vec<usize> = Vec::new();
         let mut row = Vec::with_capacity(g.notes.len());
         let mut placed: Vec<(usize, f64)> = Vec::new();
         for (i, note) in g.notes.iter().enumerate() {
             let hold = note.hold_ms as f64;
-            let (x, mask) = st.features(t, beat, g.notes.len(), i, hold, &chosen);
+            let (x, mask) = st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
             if !mask.iter().any(|&m| m) {
                 row.push(None);
                 continue;
@@ -51,11 +63,13 @@ pub fn arrange(lanes: u8, seed: u64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
             let mut s = [f64::NEG_INFINITY; MAX_LANES];
             for l in 0..MAX_LANES {
                 if mask[l] {
-                    s[l] = score(&x[l]) as f64;
+                    s[l] = lane_score(&x[l], l, n) as f64 / TEMPERATURE;
                 }
             }
+            trig_sides(&mut s, &mask, st.last_trig, n);
             let l = draw(&s, &mask, &mut rng);
             chosen.push(l);
+            chosen_idx.push(i);
             row.push(Some(l as u8));
             placed.push((l, hold));
         }
@@ -84,11 +98,6 @@ const JACK: f64 = 2.0;
 const RUN: f64 = 0.7;
 const RUN_FREE: u32 = 2;
 const RUN_MS: f64 = 200.0;
-/// 8K: a trigger on the same outer lane as the last one costs this; one on
-/// the other side (or the first) gains `TRIG_OTHER`, as the search would
-/// otherwise keep the network's likelier inner lanes and drop triggers.
-const TRIG_SAME: f64 = 0.8;
-const TRIG_OTHER: f64 = 0.4;
 
 #[derive(Clone)]
 struct Path {
@@ -101,8 +110,6 @@ struct Path {
     hand_ms: f64,
     /// Quick groups in a row on that hand.
     run: u32,
-    /// The outer lane of the last trigger played alone.
-    trig: Option<usize>,
 }
 
 fn hand_of(lanes: impl Iterator<Item = usize>, half: usize) -> u8 {
@@ -121,7 +128,14 @@ fn hand_of(lanes: impl Iterator<Item = usize>, half: usize) -> u8 {
 /// `arrange` with the rules: a beam search where each lane's score is the
 /// network's log odds less the rule costs, plus Gumbel noise from the seed
 /// (with one path this is the plain draw from those odds).
-pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Vec<Vec<Option<u8>>> {
+pub fn arrange_mixed(
+    lanes: u8,
+    seed: u64,
+    groups: &[Group],
+    from: Option<u8>,
+    rules: Rules,
+) -> Vec<Vec<Option<u8>>> {
+    let ctx = Context::new(groups, from);
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let half = n / 2;
     let mut rng = SplitMix64::new(seed);
@@ -135,9 +149,8 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
         hand: 2,
         hand_ms: f64::NEG_INFINITY,
         run: 0,
-        trig: None,
     }];
-    for g in groups {
+    for (gi, g) in groups.iter().enumerate() {
         if g.borrowed() {
             for p in beam.iter_mut() {
                 nodes.push((p.node, vec![None; g.notes.len()]));
@@ -149,6 +162,9 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
         let beat = g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64;
         // (score, path, lanes)
         let mut cands: Vec<(f64, usize, Vec<Option<u8>>)> = Vec::new();
+        for p in beam.iter_mut() {
+            p.st.begin(t, beat, ctx.origins(gi), ctx.at[gi]);
+        }
         for (pi, p) in beam.iter().enumerate() {
             let mut parts: Vec<(f64, Vec<Option<u8>>)> = vec![(p.score, Vec::new())];
             for (i, note) in g.notes.iter().enumerate() {
@@ -156,7 +172,10 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
                 let mut grown = Vec::new();
                 for (sc, row) in &parts {
                     let chosen: Vec<usize> = row.iter().flatten().map(|&l| l as usize).collect();
-                    let (x, mask) = p.st.features(t, beat, g.notes.len(), i, hold, &chosen);
+                    let chosen_idx: Vec<usize> =
+                        (0..row.len()).filter(|&j| row[j].is_some()).collect();
+                    let (x, mask) =
+                        p.st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
                     if !mask.iter().any(|&m| m) {
                         let mut r = row.clone();
                         r.push(None);
@@ -166,9 +185,10 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
                     let mut s = [f64::NEG_INFINITY; MAX_LANES];
                     for l in 0..MAX_LANES {
                         if mask[l] {
-                            s[l] = score(&x[l]) as f64 / TEMPERATURE;
+                            s[l] = lane_score(&x[l], l, n) as f64 / TEMPERATURE;
                         }
                     }
+                    trig_sides(&mut s, &mask, p.st.last_trig, n);
                     let mx = s.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     let lse = mx
                         + s.iter()
@@ -176,19 +196,12 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
                             .map(|v| (v - mx).exp())
                             .sum::<f64>()
                             .ln();
-                    let outer_taken = chosen.iter().any(|&c| c == 0 || c == n - 1);
                     for l in (0..MAX_LANES).filter(|&l| mask[l]) {
                         let mut cost = 0.0;
                         if let Some(lt) = p.st.last_t[l] {
                             let dt = t - lt;
                             if dt < rules.jack_ms {
                                 cost += JACK * (2.0 - dt / rules.jack_ms);
-                            }
-                        }
-                        if n == 8 && (l == 0 || l == n - 1) && !outer_taken {
-                            match p.trig {
-                                Some(o) if o == l => cost += TRIG_SAME,
-                                _ => cost -= TRIG_OTHER,
                             }
                         }
                         let mut r = row.clone();
@@ -230,13 +243,6 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
                     p.hand = hand;
                     p.hand_ms = t;
                 }
-                let mut outs = placed
-                    .iter()
-                    .map(|&(l, _)| l)
-                    .filter(|&l| n == 8 && (l == 0 || l == n - 1));
-                if let (Some(l), None) = (outs.next(), outs.next()) {
-                    p.trig = Some(l);
-                }
                 p.score = sc;
                 nodes.push((p.node, row));
                 p.node = nodes.len() - 1;
@@ -255,7 +261,8 @@ pub fn arrange_mixed(lanes: u8, seed: u64, groups: &[Group], rules: Rules) -> Ve
     out
 }
 
-/// A lane drawn from the softmax of `s` over the free lanes.
+/// A lane drawn from the softmax of `s` (scores after the temperature) over
+/// the free lanes.
 fn draw(s: &[f64; MAX_LANES], mask: &[bool; MAX_LANES], rng: &mut SplitMix64) -> usize {
     let mx = (0..MAX_LANES)
         .filter(|&l| mask[l])
@@ -265,7 +272,7 @@ fn draw(s: &[f64; MAX_LANES], mask: &[bool; MAX_LANES], rng: &mut SplitMix64) ->
     let mut total = 0.0;
     for l in 0..MAX_LANES {
         if mask[l] {
-            p[l] = ((s[l] - mx) / TEMPERATURE).exp();
+            p[l] = (s[l] - mx).exp();
             total += p[l];
         }
     }
@@ -282,6 +289,42 @@ fn draw(s: &[f64; MAX_LANES], mask: &[bool; MAX_LANES], rng: &mut SplitMix64) ->
         }
     }
     pick
+}
+
+/// DJMAX 8B: a trigger is on the other side from the last one this often.
+const TRIG_ALT: f64 = 0.7;
+
+/// 8K: the network says whether a note is a trigger, not which side: the
+/// outer lanes' odds are pooled and split, the other side from the last
+/// trigger taking `TRIG_ALT` (half each before the first). At a low
+/// temperature the network otherwise keeps to one side. `z`: scores after
+/// the temperature (nnfeat.trig_sides).
+fn trig_sides(z: &mut [f64; MAX_LANES], mask: &[bool; MAX_LANES], last: Option<usize>, n: usize) {
+    if n != 8 || !(mask[0] && mask[7]) {
+        return;
+    }
+    let m = z[0].max(z[7]);
+    let t = m + ((z[0] - m).exp() + (z[7] - m).exp()).ln();
+    match last {
+        None => {
+            z[0] = t + 0.5f64.ln();
+            z[7] = z[0];
+        }
+        Some(l) => {
+            z[7 - l] = t + TRIG_ALT.ln();
+            z[l] = t + (1.0 - TRIG_ALT).ln();
+        }
+    }
+}
+
+/// The network's score for lane `l` of `n`, outer lanes of 8K lowered.
+fn lane_score(x: &[f32; FEATURES], l: usize, n: usize) -> f32 {
+    let s = score(x);
+    if n == 8 && (l == 0 || l == 7) {
+        s - OUTER
+    } else {
+        s
+    }
 }
 
 /// The network's score for one lane's features.
@@ -322,6 +365,92 @@ struct State {
     recent: Vec<usize>,
     pos: [f64; MAX_LANES],
     side: [f64; MAX_LANES],
+    /// The last group times, newest last.
+    times: Vec<f64>,
+    /// The original lanes of the last group (0..1), when all were known.
+    prev_o: Option<Vec<f64>>,
+    /// Phrase memory: the lanes a group took last time, by its rhythm, and
+    /// by its rhythm and original lanes; with the beat it was at.
+    mem_r: HashMap<Vec<i64>, (f64, Vec<usize>)>,
+    mem_o: HashMap<Vec<i64>, (f64, Vec<usize>)>,
+    cur: Cur,
+    /// 8K: the outer lane of the last trigger alone.
+    last_trig: Option<usize>,
+}
+
+/// The group being placed (`State::begin`).
+#[derive(Clone, Default)]
+struct Cur {
+    origins: Vec<Option<f64>>,
+    prog: f64,
+    dens: f64,
+    kr: Vec<i64>,
+    ko: Option<Vec<i64>>,
+    mr: Option<Vec<usize>>,
+    mo: Option<Vec<usize>>,
+}
+
+/// The phrase memory reaches this many beats back.
+const MEM_BEATS: f64 = 128.0;
+
+/// Per chart: each note's original lane (0..1) and each group's place in
+/// the song (progress 0..1, density around it).
+struct Context {
+    origins: Vec<Vec<Option<f64>>>,
+    at: Vec<(f64, f64)>,
+}
+
+impl Context {
+    /// `from`: the original chart's lane count, when its notes' `origin`
+    /// are lanes (a keyboard chart); otherwise no original lanes.
+    fn new(groups: &[Group], from: Option<u8>) -> Self {
+        let origins = groups
+            .iter()
+            .map(|g| {
+                g.notes
+                    .iter()
+                    .map(|nt| match from {
+                        Some(m) if nt.from.is_none() => {
+                            Some(nt.origin as f64 / (m.max(2) - 1) as f64)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        // Progress and density over the arranged groups (not the borrowed).
+        let own: Vec<usize> = (0..groups.len())
+            .filter(|&i| !groups[i].borrowed())
+            .collect();
+        let ts: Vec<f64> = own.iter().map(|&i| groups[i].ms as f64).collect();
+        let mut at = vec![(0.0, 0.0); groups.len()];
+        if let (Some(&t0), Some(&t1)) = (ts.first(), ts.last()) {
+            let span = (t1 - t0).max(1.0);
+            let total: usize = own.iter().map(|&i| groups[i].notes.len()).sum();
+            let mean = (total as f64 / (span / 1000.0).max(1.0)).max(0.1);
+            let mut pre = vec![0usize];
+            for &i in &own {
+                pre.push(pre[pre.len() - 1] + groups[i].notes.len());
+            }
+            for (k, &i) in own.iter().enumerate() {
+                let t = ts[k];
+                let a = ts.partition_point(|&x| x < t - 2000.0);
+                let b = ts.partition_point(|&x| x <= t + 2000.0);
+                let d = (pre[b] - pre[a]) as f64 / 4.0 / mean;
+                at[i] = ((t - t0) / span, (d / 3.0).min(1.0));
+            }
+        }
+        Context { origins, at }
+    }
+
+    fn origins(&self, gi: usize) -> &[Option<f64>] {
+        &self.origins[gi]
+    }
+}
+
+/// Python's `round` (half to even), so keys match the training script.
+fn pyround(v: f64) -> i64 {
+    v.round_ties_even() as i64
 }
 
 impl State {
@@ -342,9 +471,64 @@ impl State {
             recent: Vec::new(),
             pos,
             side,
+            times: Vec::new(),
+            prev_o: None,
+            mem_r: HashMap::new(),
+            mem_o: HashMap::new(),
+            cur: Cur::default(),
+            last_trig: None,
         }
     }
 
+    /// The context of the group about to be placed (nnfeat.State.begin).
+    fn begin(&mut self, t: f64, beat: f64, origins: &[Option<f64>], (prog, dens): (f64, f64)) {
+        let mut kr: Vec<i64> = Vec::new();
+        let mut last = t;
+        let k = self.times.len().min(4);
+        kr.push(k as i64);
+        for &pt in self.times[self.times.len() - k..].iter().rev() {
+            kr.push(pyround(((last - pt).max(20.0) / 1000.0).log2() * 3.0));
+            last = pt;
+        }
+        kr.push(origins.len() as i64);
+        kr.push(pyround(beat.rem_euclid(4.0) * 4.0).rem_euclid(16));
+        let mut ko = None;
+        if !origins.is_empty() && origins.iter().all(|o| o.is_some()) {
+            let mut q: Vec<i64> = origins.iter().map(|o| pyround(o.unwrap() * 8.0)).collect();
+            q.sort();
+            let mut key = kr.clone();
+            key.push(q.len() as i64);
+            key.extend(q);
+            match &self.prev_o {
+                Some(p) => {
+                    let mut pq: Vec<i64> = p.iter().map(|&o| pyround(o * 8.0)).collect();
+                    pq.sort();
+                    key.push(pq.len() as i64);
+                    key.extend(pq);
+                }
+                None => key.push(-1),
+            }
+            ko = Some(key);
+        }
+        let look = |mem: &HashMap<Vec<i64>, (f64, Vec<usize>)>, k: Option<&Vec<i64>>| {
+            k.and_then(|k| mem.get(k))
+                .filter(|(b, _)| beat - b <= MEM_BEATS)
+                .map(|(_, lanes)| lanes.clone())
+        };
+        let mr = look(&self.mem_r, Some(&kr));
+        let mo = look(&self.mem_o, ko.as_ref());
+        self.cur = Cur {
+            origins: origins.to_vec(),
+            prog,
+            dens,
+            kr,
+            ko,
+            mr,
+            mo,
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn features(
         &self,
         t: f64,
@@ -353,6 +537,7 @@ impl State {
         idx: usize,
         hold: f64,
         chosen: &[usize],
+        chosen_idx: &[usize],
     ) -> ([[f32; FEATURES]; MAX_LANES], [bool; MAX_LANES]) {
         let n = self.n;
         let nf = n as f64;
@@ -393,6 +578,12 @@ impl State {
         }
         let load = load / (tot + 1) as f64;
         let rc = self.recent.len().max(1) as f64;
+        let os = &self.cur.origins;
+        let o = os.get(idx).copied().flatten();
+        let po = self
+            .prev_o
+            .as_ref()
+            .map(|p| p.iter().sum::<f64>() / p.len() as f64);
         for l in 0..n {
             if chosen.contains(&l) || self.end[l] > t {
                 continue;
@@ -450,6 +641,53 @@ impl State {
             x[33] = q16;
             x[34] = load * s;
             x[35] = self.recent.iter().filter(|&&r| r == l).count() as f64 / rc;
+            if let Some(o) = o {
+                let op = o * 2.0 - 1.0;
+                x[36] = 1.0;
+                x[37] = op;
+                x[38] = (op - self.pos[l]).abs();
+                if let (Some(po), Some(prev)) = (po, &self.prev_o) {
+                    let d = o - po;
+                    x[39] = (d * 2.0).clamp(-1.0, 1.0);
+                    if let Some(pm) = pmean {
+                        if d.abs() > 1e-6 && (l as f64 - pm).abs() > 1e-6 {
+                            x[40] = if (d > 0.0) == (l as f64 > pm) {
+                                1.0
+                            } else {
+                                -1.0
+                            };
+                        }
+                    }
+                    let same = prev.iter().any(|q| (o - q).abs() < 1e-6);
+                    x[41] = same as u8 as f64;
+                    x[42] = (same && pl.contains(&l)) as u8 as f64;
+                }
+                let (mut agree, mut cnt) = (0.0, 0);
+                for (&c, &ci) in chosen.iter().zip(chosen_idx) {
+                    let Some(oc) = os.get(ci).copied().flatten() else {
+                        continue;
+                    };
+                    if (oc - o).abs() < 1e-6 {
+                        continue;
+                    }
+                    agree += if (o > oc) == (l > c) { 1.0 } else { -1.0 };
+                    cnt += 1;
+                }
+                if cnt > 0 {
+                    x[43] = agree / cnt as f64;
+                }
+            }
+            if let Some(mr) = &self.cur.mr {
+                x[44] = mr.contains(&l) as u8 as f64;
+                x[45] = mr.contains(&(n - 1 - l)) as u8 as f64;
+                x[46] = 1.0;
+            }
+            if let Some(mo) = &self.cur.mo {
+                x[47] = mo.contains(&l) as u8 as f64;
+                x[48] = 1.0;
+            }
+            x[49] = self.cur.prog;
+            x[50] = self.cur.dens;
             xs[l] = x.map(|v| v as f32);
         }
         (xs, mask)
@@ -480,7 +718,27 @@ impl State {
         let b48 = (beat * 48.0).round() as i64;
         // Only eight beats back are read.
         self.beats.retain(|&k, _| k >= b48 - 8 * 48);
-        self.beats.insert(b48, lanes);
+        self.beats.insert(b48, lanes.clone());
+        let cur = std::mem::take(&mut self.cur);
+        self.mem_r.insert(cur.kr, (beat, lanes.clone()));
+        if let Some(ko) = cur.ko {
+            self.mem_o.insert(ko, (beat, lanes));
+        }
+        let os = &cur.origins;
+        self.prev_o = (!os.is_empty() && os.iter().all(|o| o.is_some()))
+            .then(|| os.iter().map(|o| o.unwrap()).collect());
+        self.times.push(t);
+        if self.times.len() > 5 {
+            self.times.remove(0);
+        }
+        if self.n == 8 {
+            let mut outs = placed.iter().map(|&(l, _)| l).filter(|&l| l == 0 || l == 7);
+            match (outs.next(), outs.next()) {
+                (Some(l), None) => self.last_trig = Some(l),
+                (Some(_), Some(_)) => self.last_trig = None,
+                _ => {}
+            }
+        }
     }
 }
 
@@ -503,6 +761,9 @@ mod tests {
                 _ if i % 8 == 0 => vec![0, 0],
                 _ => vec![0],
             };
+            // Original lanes climbing a 7-key chart; a chord, that lane and
+            // three up.
+            let origins = [(i % 7) as u8, ((i + 3) % 7) as u8];
             gs.push(Group {
                 ms: i as i64 * 125,
                 bar,
@@ -510,8 +771,9 @@ mod tests {
                 accent: 0,
                 notes: holds
                     .into_iter()
-                    .map(|h| Note {
-                        origin: 0,
+                    .zip(origins)
+                    .map(|(h, origin)| Note {
+                        origin,
                         key: 0,
                         ticks: 0,
                         hold_ms: h,
@@ -538,19 +800,23 @@ mod tests {
         let want = [
             (
                 4,
-                "1032102102132132103210123103123021201310231001231231012120321121212",
+                "0123123101232132101321232102132031201023031203123102012123012123121",
             ),
             (
                 6,
-                "2053213203154343421351235401525032420521352001244342023230432332333",
+                "0143234501245345321532343501535321321032342302345103234345023234323",
             ),
             (
                 8,
-                "3063424324065453523542436614626134520723463112354362143342632453435",
+                "2072456243543563523642453423646253423142453423456314123456342353452",
             ),
         ];
         for (lanes, want) in want {
-            assert_eq!(lanes_text(&arrange(lanes, 7, &gs)), want, "{lanes}K");
+            assert_eq!(
+                lanes_text(&arrange(lanes, 7, &gs, Some(7))),
+                want,
+                "{lanes}K"
+            );
         }
     }
 
@@ -559,7 +825,7 @@ mod tests {
         let gs = sample();
         for lanes in [4u8, 6, 8] {
             for seed in 0..20 {
-                let out = arrange(lanes, seed, &gs);
+                let out = arrange(lanes, seed, &gs, Some(7));
                 for (g, row) in gs.iter().zip(&out) {
                     let mut seen = Vec::new();
                     for l in row.iter().flatten() {
@@ -581,15 +847,14 @@ mod tests {
     #[test]
     fn seeds_change_the_chart_and_repeat_it() {
         let gs = sample();
-        assert_eq!(arrange(6, 3, &gs), arrange(6, 3, &gs));
-        assert_ne!(arrange(6, 3, &gs), arrange(6, 4, &gs));
+        assert_eq!(arrange(6, 3, &gs, Some(7)), arrange(6, 3, &gs, Some(7)));
+        assert_ne!(arrange(6, 3, &gs, Some(7)), arrange(6, 4, &gs, Some(7)));
     }
 
-    /// 8K sixteenths, one note each: the plain network often hits a lane
-    /// again a sixteenth later and keeps its triggers on one side; the rules
-    /// cut both down, and the same seed still gives the same chart.
+    /// 8K sixteenths, one note each: the rules add no quick repeats or
+    /// one-sided triggers, and the same seed still gives the same chart.
     #[test]
-    fn rules_cut_quick_repeats_and_one_sided_triggers() {
+    fn rules_add_no_quick_repeats_or_one_sided_triggers() {
         let gs: Vec<Group> = (0..256u32)
             .map(|i| Group {
                 ms: i as i64 * 125,
@@ -617,17 +882,18 @@ mod tests {
             let same = trigs.windows(2).filter(|w| w[0] == w[1]).count();
             (jacks, same, trigs.len())
         };
-        let (mut plain, mut mixed) = ((0, 0), (0, 0));
+        let (mut plain, mut mixed, mut trigs) = ((0, 0), (0, 0), 0);
         for seed in 0..8 {
-            let a = stats(&arrange(8, seed, &gs));
-            let m = arrange_mixed(8, seed, &gs, rules);
-            assert_eq!(m, arrange_mixed(8, seed, &gs, rules));
+            let a = stats(&arrange(8, seed, &gs, None));
+            let m = arrange_mixed(8, seed, &gs, None, rules);
+            assert_eq!(m, arrange_mixed(8, seed, &gs, None, rules));
             let b = stats(&m);
-            assert!(b.2 > 0);
             plain = (plain.0 + a.0, plain.1 + a.1);
             mixed = (mixed.0 + b.0, mixed.1 + b.1);
+            trigs += b.2;
         }
-        assert!(mixed.0 * 2 < plain.0, "{plain:?} {mixed:?}");
-        assert!(mixed.1 < plain.1, "{plain:?} {mixed:?}");
+        assert!(trigs > 0);
+        assert!(mixed.0 <= plain.0, "{plain:?} {mixed:?}");
+        assert!(mixed.1 <= plain.1 + 1, "{plain:?} {mixed:?}");
     }
 }

@@ -1619,9 +1619,9 @@ table! {
         en "Neural: a network trained on hand-made 4K, 6K and 8K charts picks the lanes. The other settings are not used; another seed gives another chart.",
         ja "ニューラル: 人が作った 4K・6K・8K の譜面で学習したネットワークがレーンを選びます。ほかの詳細設定は使わず、シードを変えると別の譜面になります。";
     pub HELP_GFDM_PRESET_NNR =
-        ko "신경망+규칙: 신경망이 고르되, 한 레인 연타, 한 손에 몰린 빠른 노트, 8K 트리거가 한쪽에만 나오는 것을 피해요. 시드를 바꾸면 다른 채보가 나와요.",
-        en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane, fast runs on one hand and 8K triggers stuck on one side. Another seed gives another chart.",
-        ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打・片手に偏った速いノーツ・8K トリガーが片側だけに出るのを避けます。シードを変えると別の譜面になります。";
+        ko "신경망+규칙: 신경망이 고르되, 한 레인 연타와 한 손에 몰린 빠른 노트를 피해요. 시드를 바꾸면 다른 채보가 나와요.",
+        en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane and fast runs on one hand. Another seed gives another chart.",
+        ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打と片手に偏った速いノーツを避けます。シードを変えると別の譜面になります。";
     pub HELP_GFDM_PRESET_CUSTOM =
         ko "직접 설정: 고급 옵션에서 고른 규칙을 그대로 써요.",
         en "Custom: uses the rules chosen in the advanced options as they are.",
