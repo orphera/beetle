@@ -44,8 +44,8 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
-//! | `nn4` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn`, `nn2`, `nn3` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
-//! | `rule` | with `nn4`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
+//! | `nn5` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn4` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
+//! | `rule` | with `nn5`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -201,7 +201,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
-            (self.nn, "nn4"),
+            (self.nn, "nn5"),
             (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
@@ -266,9 +266,9 @@ impl Arrange {
         for p in parts {
             match p {
                 "auto" => a.auto = true,
-                // "nn", "nn2", "nn3" are earlier models (before B38, B40, B41), read
+                // "nn" to "nn4" are earlier models (before B38, B40, B41, B43), read
                 // as today's.
-                "nn" | "nn2" | "nn3" | "nn4" => a.nn = true,
+                "nn" | "nn2" | "nn3" | "nn4" | "nn5" => a.nn = true,
                 "rule" => a.rule = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
@@ -1176,6 +1176,27 @@ fn even_sizes(groups: &[Group], own: &[usize], want: &[usize]) -> Vec<usize> {
 }
 
 /// `trig`: whether note `i` of `g` is an accent on the beat.
+/// 8K neural arrangement: whether note `i` of `g` may be a trigger (an
+/// outer lane). Drums: a snare or cymbal off the sixteenths, a kick on a
+/// half bar. Guitar and bass: `trig_accent`, or a long note. A keyboard chart:
+/// on a beat, a long note, or (when its key sound is measured, `loud` its
+/// rank 0..1) among the louder half of the chart's sounds; with no sound
+/// known, any note (the network learned DJMAX's own triggers).
+fn trig_ok(kind: Source, g: &Group, i: usize, loud: Option<f64>) -> bool {
+    let n = &g.notes[i];
+    let strength = g.strength();
+    match n.from.unwrap_or(kind) {
+        Source::Drums => {
+            ((n.origin == 1 || n.origin == 5) && strength >= 1) || (n.origin == 2 && strength >= 3)
+        }
+        Source::Strings => n.hold_ms > 0 || trig_accent(kind, g, i),
+        Source::Keys { .. } => match loud {
+            None => true,
+            Some(r) => strength >= 2 || n.hold_ms > 0 || r >= 0.5,
+        },
+    }
+}
+
 fn trig_accent(kind: Source, g: &Group, i: usize) -> bool {
     let n = &g.notes[i];
     let strength = g.strength();
@@ -1290,16 +1311,11 @@ pub fn arrange_with_sounds(
 ) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
     if a.nn {
-        // A keyboard chart's notes keep their lanes in `origin`.
-        let from = match kind {
-            Source::Keys { lanes } => Some(lanes),
-            _ => None,
-        };
         if a.rule {
             let jack_ms = a.jack_ms.unwrap_or(jack_ms) as f64;
-            return nn::arrange_mixed(a.lanes, a.seed, groups, from, sounds, nn::Rules { jack_ms });
+            return nn::arrange_mixed(a.lanes, a.seed, groups, kind, sounds, nn::Rules { jack_ms });
         }
-        return nn::arrange(a.lanes, a.seed, groups, from, sounds);
+        return nn::arrange(a.lanes, a.seed, groups, kind, sounds);
     }
     let (masks, lanes) = search(&a, kind, jack_ms, groups, &[]);
     if !a.motif {
@@ -2217,7 +2233,7 @@ mod tests {
         );
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn4");
+        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn5");
     }
 
     #[test]
@@ -2225,10 +2241,10 @@ mod tests {
         let a = Arrange::parse("6k+nn+s12").unwrap();
         assert!(a.nn);
         assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn4+s12");
+        assert_eq!(a.key(), "6k+nn5+s12");
         let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
         for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn4+s12");
+            assert_eq!(noisy.for_part(kind).key(), "6k+nn5+s12");
         }
     }
 

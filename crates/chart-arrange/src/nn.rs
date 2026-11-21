@@ -17,7 +17,7 @@
 //! (scratch/nn/nnfeat.py, export_nn.py); the tests compare with its output.
 
 use crate::sound::Sound;
-use crate::{Group, SplitMix64, BAR_SLOTS};
+use crate::{Group, Source, SplitMix64, BAR_SLOTS};
 
 /// Each key sound's measures (`sound::measure`), by `Note::key`.
 pub type Sounds = HashMap<u16, Sound>;
@@ -38,6 +38,10 @@ const TEMPERATURE: f64 = 0.5;
 /// 8K: taken off the outer lanes' scores. At `TEMPERATURE` the network puts
 /// twice the triggers of hand-made charts; with this, about as many (21%).
 const OUTER: f32 = 0.75;
+/// 8K GFDM: the outer lanes raised instead, for the notes `trig_ok` lets
+/// through (snares, cymbals, strong kicks; guitar accents). The network
+/// learned triggers from DJMAX key charts and seldom gives them to drums.
+const OUTER_GFDM: f32 = -2.0;
 
 /// Each group's lanes, as `crate::arrange` gives them: `None` for a note
 /// that plays by itself (another part's note, or no lane free).
@@ -45,14 +49,14 @@ pub fn arrange(
     lanes: u8,
     seed: u64,
     groups: &[Group],
-    from: Option<u8>,
+    kind: Source,
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let mut st = State::new(n);
     let mut rng = SplitMix64::new(seed);
     let mut out = Vec::with_capacity(groups.len());
-    let ctx = Context::new(groups, from, sounds);
+    let ctx = Context::new(groups, kind, sounds);
     for (gi, g) in groups.iter().enumerate() {
         if g.borrowed() {
             out.push(vec![None; g.notes.len()]);
@@ -67,7 +71,8 @@ pub fn arrange(
         let mut placed: Vec<(usize, f64, usize)> = Vec::new();
         for (i, note) in g.notes.iter().enumerate() {
             let hold = note.hold_ms as f64;
-            let (x, mask) = st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
+            let (x, mut mask) = st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
+            gate(&mut mask, ctx.trig_ok[gi][i], n);
             if !mask.iter().any(|&m| m) {
                 row.push(None);
                 continue;
@@ -75,7 +80,7 @@ pub fn arrange(
             let mut s = [f64::NEG_INFINITY; MAX_LANES];
             for l in 0..MAX_LANES {
                 if mask[l] {
-                    s[l] = lane_score(&x[l], l, n) as f64 / TEMPERATURE;
+                    s[l] = lane_score(&x[l], l, n, ctx.outer) as f64 / TEMPERATURE;
                 }
             }
             trig_sides(&mut s, &mask, st.last_trig, n);
@@ -144,11 +149,11 @@ pub fn arrange_mixed(
     lanes: u8,
     seed: u64,
     groups: &[Group],
-    from: Option<u8>,
+    kind: Source,
     sounds: Option<&Sounds>,
     rules: Rules,
 ) -> Vec<Vec<Option<u8>>> {
-    let ctx = Context::new(groups, from, sounds);
+    let ctx = Context::new(groups, kind, sounds);
     let n = (lanes as usize).clamp(2, MAX_LANES);
     let half = n / 2;
     let mut rng = SplitMix64::new(seed);
@@ -187,8 +192,9 @@ pub fn arrange_mixed(
                     let chosen: Vec<usize> = row.iter().flatten().map(|&l| l as usize).collect();
                     let chosen_idx: Vec<usize> =
                         (0..row.len()).filter(|&j| row[j].is_some()).collect();
-                    let (x, mask) =
+                    let (x, mut mask) =
                         p.st.features(t, beat, g.notes.len(), i, hold, &chosen, &chosen_idx);
+                    gate(&mut mask, ctx.trig_ok[gi][i], n);
                     if !mask.iter().any(|&m| m) {
                         let mut r = row.clone();
                         r.push(None);
@@ -198,7 +204,7 @@ pub fn arrange_mixed(
                     let mut s = [f64::NEG_INFINITY; MAX_LANES];
                     for l in 0..MAX_LANES {
                         if mask[l] {
-                            s[l] = lane_score(&x[l], l, n) as f64 / TEMPERATURE;
+                            s[l] = lane_score(&x[l], l, n, ctx.outer) as f64 / TEMPERATURE;
                         }
                     }
                     trig_sides(&mut s, &mask, p.st.last_trig, n);
@@ -305,6 +311,15 @@ fn draw(s: &[f64; MAX_LANES], mask: &[bool; MAX_LANES], rng: &mut SplitMix64) ->
     pick
 }
 
+/// 8K: a note that may not be a trigger keeps off the outer lanes, unless
+/// they are all that is free.
+fn gate(mask: &mut [bool; MAX_LANES], ok: bool, n: usize) {
+    if n == 8 && !ok && (1..7).any(|l| mask[l]) {
+        mask[0] = false;
+        mask[7] = false;
+    }
+}
+
 /// DJMAX 8B: a trigger is on the other side from the last one this often.
 const TRIG_ALT: f64 = 0.7;
 
@@ -331,11 +346,12 @@ fn trig_sides(z: &mut [f64; MAX_LANES], mask: &[bool; MAX_LANES], last: Option<u
     }
 }
 
-/// The network's score for lane `l` of `n`, outer lanes of 8K lowered.
-fn lane_score(x: &[f32; FEATURES], l: usize, n: usize) -> f32 {
+/// The network's score for lane `l` of `n`, outer lanes of 8K lowered by
+/// `outer`.
+fn lane_score(x: &[f32; FEATURES], l: usize, n: usize, outer: f32) -> f32 {
     let s = score(x);
     if n == 8 && (l == 0 || l == 7) {
-        s - OUTER
+        s - outer
     } else {
         s
     }
@@ -421,6 +437,10 @@ struct Context {
     origins: Vec<Vec<Option<f64>>>,
     at: Vec<(f64, f64)>,
     keys: Vec<Vec<NoteKey>>,
+    /// 8K: each note may be a trigger (`crate::trig_ok`).
+    trig_ok: Vec<Vec<bool>>,
+    /// 8K: taken off the outer lanes' scores.
+    outer: f32,
 }
 
 /// A note's key sound (B41): its id (0 none), its measures' ranks among the
@@ -447,7 +467,14 @@ fn ranks(snd: &[(u16, Sound)]) -> HashMap<u16, [f64; 4]> {
 impl Context {
     /// `from`: the original chart's lane count, when its notes' `origin`
     /// are lanes (a keyboard chart); otherwise no original lanes.
-    fn new(groups: &[Group], from: Option<u8>, sounds: Option<&Sounds>) -> Self {
+    /// A keyboard chart's notes keep their original lanes in `origin`, and
+    /// its key sounds mean something by themselves; in a GFDM chart the same
+    /// sound is the same drum or fret, hit over and over, so it has neither.
+    fn new(groups: &[Group], kind: Source, sounds: Option<&Sounds>) -> Self {
+        let from = match kind {
+            Source::Keys { lanes } => Some(lanes),
+            _ => None,
+        };
         let origins = groups
             .iter()
             .map(|g| {
@@ -490,7 +517,7 @@ impl Context {
         for &i in &own {
             for nt in &groups[i].notes {
                 total += 1;
-                if nt.key != 0 {
+                if nt.key != 0 && from.is_some() {
                     *cnt.entry(nt.key).or_default() += 1;
                 }
             }
@@ -511,7 +538,7 @@ impl Context {
                 g.notes
                     .iter()
                     .map(|nt| {
-                        let k = nt.key;
+                        let k = if from.is_some() { nt.key } else { 0 };
                         let c = cnt.get(&k).copied().unwrap_or(0) as f64;
                         let k_rk = if k != 0 { rk.get(&k).copied() } else { None };
                         (k, k_rk, if k != 0 { c.ln_1p() / lt } else { 0.0 })
@@ -519,7 +546,22 @@ impl Context {
                     .collect()
             })
             .collect();
-        Context { origins, at, keys }
+        let trig_ok = groups
+            .iter()
+            .zip(&keys)
+            .map(|(g, ks): (&Group, &Vec<NoteKey>)| {
+                (0..g.notes.len())
+                    .map(|i| crate::trig_ok(kind, g, i, ks[i].1.map(|r| r[0])))
+                    .collect()
+            })
+            .collect();
+        Context {
+            origins,
+            at,
+            keys,
+            trig_ok,
+            outer: if from.is_some() { OUTER } else { OUTER_GFDM },
+        }
     }
 
     fn origins(&self, gi: usize) -> &[Option<f64>] {
@@ -885,7 +927,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Note;
+    use crate::{Note, Source};
 
     /// export_nn.py's sample chart: 120 BPM sixteenths, a chord every
     /// eighth group, a 600 ms long note, a rest.
@@ -968,7 +1010,13 @@ mod tests {
         ];
         for (lanes, want) in want {
             assert_eq!(
-                lanes_text(&arrange(lanes, 7, &gs, Some(7), Some(&sounds()))),
+                lanes_text(&arrange(
+                    lanes,
+                    7,
+                    &gs,
+                    Source::Keys { lanes: 7 },
+                    Some(&sounds())
+                )),
                 want,
                 "{lanes}K"
             );
@@ -980,7 +1028,7 @@ mod tests {
         let gs = sample();
         for lanes in [4u8, 6, 8] {
             for seed in 0..20 {
-                let out = arrange(lanes, seed, &gs, Some(7), Some(&sounds()));
+                let out = arrange(lanes, seed, &gs, Source::Keys { lanes: 7 }, Some(&sounds()));
                 for (g, row) in gs.iter().zip(&out) {
                     let mut seen = Vec::new();
                     for l in row.iter().flatten() {
@@ -1003,12 +1051,12 @@ mod tests {
     fn seeds_change_the_chart_and_repeat_it() {
         let gs = sample();
         assert_eq!(
-            arrange(6, 3, &gs, Some(7), Some(&sounds())),
-            arrange(6, 3, &gs, Some(7), Some(&sounds()))
+            arrange(6, 3, &gs, Source::Keys { lanes: 7 }, Some(&sounds())),
+            arrange(6, 3, &gs, Source::Keys { lanes: 7 }, Some(&sounds()))
         );
         assert_ne!(
-            arrange(6, 3, &gs, Some(7), Some(&sounds())),
-            arrange(6, 4, &gs, Some(7), Some(&sounds()))
+            arrange(6, 3, &gs, Source::Keys { lanes: 7 }, Some(&sounds())),
+            arrange(6, 4, &gs, Source::Keys { lanes: 7 }, Some(&sounds()))
         );
     }
 
@@ -1045,9 +1093,12 @@ mod tests {
         };
         let (mut plain, mut mixed, mut trigs) = ((0, 0), (0, 0), 0);
         for seed in 0..8 {
-            let a = stats(&arrange(8, seed, &gs, None, None));
-            let m = arrange_mixed(8, seed, &gs, None, None, rules);
-            assert_eq!(m, arrange_mixed(8, seed, &gs, None, None, rules));
+            let a = stats(&arrange(8, seed, &gs, Source::Keys { lanes: 7 }, None));
+            let m = arrange_mixed(8, seed, &gs, Source::Keys { lanes: 7 }, None, rules);
+            assert_eq!(
+                m,
+                arrange_mixed(8, seed, &gs, Source::Keys { lanes: 7 }, None, rules)
+            );
             let b = stats(&m);
             plain = (plain.0 + a.0, plain.1 + a.1);
             mixed = (mixed.0 + b.0, mixed.1 + b.1);
