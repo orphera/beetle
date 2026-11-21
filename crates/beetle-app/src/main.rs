@@ -547,6 +547,14 @@ impl ApplicationHandler for BeetleApp {
                     match rx.try_recv() {
                         Ok(Some(meta)) => {
                             state.loading_meta = None;
+                            // An arranged chart has its own id but is the
+                            // same song: it keeps the original's stage art.
+                            let old_key = state.loading_song.as_ref().map(|s| s.picture_key());
+                            if let Some(old_key) = old_key.filter(|k| *k != meta.picture_key()) {
+                                if let Some(pic) = state.stage_image_cache.get(&old_key).cloned() {
+                                    state.stage_image_cache.insert(meta.picture_key(), pic);
+                                }
+                            }
                             state.loading_song = Some(meta);
                         }
                         Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {

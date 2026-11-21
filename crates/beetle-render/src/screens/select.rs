@@ -1113,7 +1113,7 @@ fn song_row(
         tx,
         text_w,
         on,
-        words.and_then(list_word),
+        words.and_then(|w| list_word(w, song)),
         s,
     );
     let mode = theme::mode_label(song.play_mode);
@@ -1256,11 +1256,21 @@ fn is_disc_song(song: &SongMetadata) -> bool {
 }
 
 /// The picture a list row shows as its title: the small title, or on pop'n
-/// discs the banner. IIDX 3rd to 8th style draw the row title in a font from
-/// the record's text, so their big title picture is left to the detail panel
-/// and the row draws the text title.
-fn list_word(w: WordRegions) -> Option<AtlasRegion> {
-    w.small_title.or(w.title.filter(|_| w.popn))
+/// and GFDM discs the title picture (pop'n's banner). IIDX 3rd to 8th style
+/// draw the row title in a font from the record's text, so their big title
+/// picture is left to the detail panel and the row draws the text title.
+fn list_word(w: WordRegions, song: &SongMetadata) -> Option<AtlasRegion> {
+    w.small_title
+        .or(w.title.filter(|_| w.popn || is_gfdm_song(song)))
+}
+
+/// Whether a song is a GuitarFreaks & DrumMania disc chart, whose list shows
+/// the title picture.
+fn is_gfdm_song(song: &SongMetadata) -> bool {
+    matches!(
+        SongAddress::parse(&song.file_path),
+        SongAddress::Disc { chart, .. } if chart.starts_with("gfdm/")
+    )
 }
 
 /// The row title: its word picture when one is given and fits `text_w`,
@@ -1454,7 +1464,7 @@ fn group_row(
         tx,
         text_w,
         on,
-        words.and_then(list_word),
+        words.and_then(|w| list_word(w, song)),
         s,
     );
 
