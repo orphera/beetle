@@ -44,6 +44,7 @@
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
 //! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
+//! | `pat` | the song in half-bar chunks (B47, `pattern`): a chunk whose sounds came before keeps their lanes, one whose rhythm came just before moves that shape, a new one takes a pattern (chords between the hands, stairs, a zigzag, a trill); then rules mend lanes hit too soon, held lanes and two very quick notes on one hand; 8K outer lanes are triggers only. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `nn7` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn6` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
 //! | `rule` | with `nn7`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
 //! | `sect` | the song in phrases of four bars (B45): drums are not searched: each drum keeps its own lane through the song and the one beside it for a quick hit again (`sect_drums`); 8K cymbals are triggers (`trig`) only on a phrase's first beat in its calmest phrases, on the half bars in the middle ones, everywhere in the loudest; other parts get the triggers so, through the search; a drum fill at a phrase's end runs across the lanes left to right. Returning bars are not turned (`vary`) |
@@ -70,6 +71,7 @@ pub const MAX_RUN: u8 = 6;
 pub const BAR_SLOTS: u16 = 960;
 
 mod nn;
+mod pattern;
 mod side;
 pub mod sound;
 pub use nn::Sounds;
@@ -102,6 +104,8 @@ pub struct Arrange {
     pub flip: bool,
     /// The song in phrases (`sect`, B45).
     pub sect: bool,
+    /// The song laid out chunk by chunk (B47, `pattern`).
+    pub pat: bool,
     /// The neural arrangement (`nn`): a network trained on hand-made 4K, 6K
     /// and 8K charts places the notes, drawn with `seed`; the other
     /// features mean nothing with it.
@@ -150,6 +154,15 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 auto: true,
+                ..Default::default()
+            };
+        }
+        if self.pat {
+            return Arrange {
+                lanes: self.lanes,
+                pat: true,
+                jack_ms: self.jack_ms,
+                seed: self.seed,
                 ..Default::default()
             };
         }
@@ -210,6 +223,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
+            (self.pat, "pat"),
             (self.nn, "nn7"),
             (self.rule, "rule"),
             (self.pitch, "pitch"),
@@ -251,7 +265,7 @@ impl Arrange {
         if self.noise > 0 {
             out += &format!("+r{}", self.noise);
         }
-        if self.seed != 0 && (self.noise > 0 || self.vary || self.fig || self.nn) {
+        if self.seed != 0 && (self.noise > 0 || self.vary || self.fig || self.nn || self.pat) {
             out += &format!("+s{}", self.seed);
         }
         out
@@ -280,6 +294,7 @@ impl Arrange {
                 // as today's.
                 "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" | "nn7" => a.nn = true,
                 "rule" => a.rule = true,
+                "pat" => a.pat = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -347,10 +362,14 @@ pub enum Preset {
     Neural,
     /// The neural arrangement with the rule costs mixed in (`nn+rule`).
     NeuralRule,
+    /// Chunk by chunk (`pat`, B47): repeated sounds keep their lanes, new
+    /// ones take a pattern.
+    Pattern,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 7] = [
+    pub const ALL: [Preset; 8] = [
+        Preset::Pattern,
         Preset::Flow,
         Preset::Song,
         Preset::Alternate,
@@ -370,6 +389,7 @@ impl Preset {
             Preset::Song => "song",
             Preset::Neural => "nn",
             Preset::NeuralRule => "nnr",
+            Preset::Pattern => "pat",
         }
     }
 
@@ -428,6 +448,11 @@ impl Preset {
                 lanes,
                 nn: true,
                 rule: true,
+                ..Default::default()
+            },
+            Preset::Pattern => Arrange {
+                lanes,
+                pat: true,
                 ..Default::default()
             },
         }
@@ -1581,6 +1606,9 @@ pub fn arrange_with_sounds(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
+    if a.pat {
+        return pattern::arrange(&a, kind, a.jack_ms.unwrap_or(jack_ms) as f64, groups);
+    }
     if a.nn {
         if a.rule {
             let jack_ms = a.jack_ms.unwrap_or(jack_ms) as f64;
@@ -2165,6 +2193,7 @@ mod tests {
             even: true,
             flip: true,
             sect: false,
+            pat: false,
             nn: false,
             rule: false,
             ln: true,

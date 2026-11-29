@@ -1,0 +1,258 @@
+//! Measures arrangements of IIDX single play BMS charts against the charts
+//! themselves, chunk by chunk (B47): how often a chunk whose sounds came
+//! back (likeness over 0.9, within 8 bars) keeps its lanes, how often a
+//! re-laned chunk with the same rhythm keeps the shape of the one just
+//! before, quick notes on one hand (forced 따닥이), and lanes hit too soon.
+//!
+//! `cargo run --release -p chart-arrange --example pattern_eval -- <dir> [max]`
+//! with `<dir>` holding `*_sp_*.bms` (`cs-disc`'s `chart_bms_dump`).
+
+use chart_arrange::{arrange, Arrange, Group, Note, Preset, Source, BAR_SLOTS};
+use std::collections::BTreeMap;
+
+fn b36(s: &str) -> u16 {
+    u16::from_str_radix(s, 36).unwrap_or(0)
+}
+
+/// The chart's groups (7 keys and the scratch as origin 0), or `None` when
+/// its tempo changes.
+fn read(text: &str) -> Option<Vec<Group>> {
+    let mut bpm = 0.0f64;
+    let mut len: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut notes: Vec<(u32, f64, u8, u16)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(v) = line.strip_prefix("#BPM ") {
+            bpm = v.trim().parse().ok()?;
+            continue;
+        }
+        let b = line.as_bytes();
+        if b.len() < 8 || b[0] != b'#' || b[6] != b':' || !b[1..4].iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let bar: u32 = line[1..4].parse().ok()?;
+        let ch = &line[4..6];
+        let data = &line[7..];
+        match ch {
+            "02" => {
+                len.insert(bar, data.parse().ok()?);
+            }
+            "03" | "08" => return None,
+            _ => {
+                let origin = match ch {
+                    "16" => 0,
+                    "11" | "12" | "13" | "14" | "15" => ch.as_bytes()[1] - b'0',
+                    "18" | "19" => ch.as_bytes()[1] - b'0' - 2,
+                    _ => continue,
+                };
+                let k = data.len() / 2;
+                for i in 0..k {
+                    let s = &data[2 * i..2 * i + 2];
+                    if s != "00" {
+                        notes.push((bar, i as f64 / k as f64, origin, b36(s)));
+                    }
+                }
+            }
+        }
+    }
+    if bpm <= 0.0 || notes.is_empty() {
+        return None;
+    }
+    let top = notes.iter().map(|n| n.0).max()? + 1;
+    let mut start = vec![0.0f64; top as usize + 1];
+    for m in 0..top as usize {
+        start[m + 1] = start[m] + 4.0 * len.get(&(m as u32)).copied().unwrap_or(1.0);
+    }
+    notes.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+    let mut out: Vec<Group> = Vec::new();
+    for (bar, at, origin, key) in notes {
+        let beats = start[bar as usize] + 4.0 * len.get(&bar).copied().unwrap_or(1.0) * at;
+        let ms = (beats * 60000.0 / bpm).round() as i64;
+        let slot = (at * BAR_SLOTS as f64).round() as u16;
+        let note = Note {
+            origin,
+            key,
+            ticks: 0,
+            hold_ms: 0,
+            from: None,
+        };
+        match out.last_mut() {
+            Some(g) if g.bar == bar && g.slot == slot => {
+                if !g.notes.iter().any(|n| n.origin == origin) {
+                    g.notes.push(note)
+                }
+            }
+            _ => out.push(Group {
+                ms,
+                bar,
+                slot,
+                accent: (origin == 0) as u8 * 2,
+                notes: vec![note],
+            }),
+        }
+    }
+    // A scratch is the leftmost note of its group.
+    for g in &mut out {
+        g.notes.sort_by_key(|n| n.origin);
+    }
+    Some(out)
+}
+
+#[derive(Default)]
+struct Tally {
+    back: usize,
+    kept: usize,
+    relaned: usize,
+    shaped: usize,
+    notes: usize,
+    ddadak: usize,
+    jack: usize,
+}
+
+fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
+    let half = BAR_SLOTS / 2;
+    type Chunk = (u32, Vec<(u16, u16)>, Vec<(u16, Option<u8>)>);
+    let mut chunks: Vec<Chunk> = Vec::new();
+    for (g, l) in groups.iter().zip(lanes) {
+        let c = g.bar * 2 + (g.slot / half) as u32;
+        if chunks.last().map(|x| x.0) != Some(c) {
+            chunks.push((c, Vec::new(), Vec::new()));
+        }
+        let ch = chunks.last_mut().unwrap();
+        let at = g.slot % half;
+        for (note, &lane) in g.notes.iter().zip(l) {
+            ch.1.push((at, note.key));
+            ch.2.push((at, lane));
+        }
+    }
+    for ch in &mut chunks {
+        ch.1.sort_unstable();
+        ch.2.sort_unstable();
+    }
+    let like = |a: &[(u16, u16)], b: &[(u16, u16)]| {
+        let both = a.iter().filter(|x| b.contains(x)).count();
+        both as f64 / (a.len() + b.len() - both).max(1) as f64
+    };
+    let shape = |v: &[(u16, Option<u8>)]| -> Vec<i32> {
+        v.windows(2)
+            .map(|w| match (w[0].1, w[1].1) {
+                (Some(a), Some(b)) => (b as i32 - a as i32).signum(),
+                _ => 9,
+            })
+            .collect()
+    };
+    for i in 0..chunks.len() {
+        let (c, ref k, ref l) = chunks[i];
+        let back = (0..i)
+            .rev()
+            .take_while(|&j| c - chunks[j].0 <= 16)
+            .find(|&j| like(k, &chunks[j].1) > 0.9);
+        if let Some(j) = back {
+            t.back += 1;
+            t.kept += (chunks[j].2 == *l) as usize;
+        }
+        // The chunk just before with the same rhythm but other lanes.
+        let rhythm = |v: &[(u16, Option<u8>)]| v.iter().map(|x| x.0).collect::<Vec<_>>();
+        if let Some(j) = (0..i)
+            .rev()
+            .take_while(|&j| c - chunks[j].0 <= 8)
+            .find(|&j| rhythm(&chunks[j].2) == rhythm(l))
+        {
+            if chunks[j].2 != *l && l.len() >= 3 {
+                t.relaned += 1;
+                let (a, b) = (shape(&chunks[j].2), shape(l));
+                let neg: Vec<i32> = a.iter().map(|x| if *x == 9 { 9 } else { -x }).collect();
+                t.shaped += (a == b || neg == b) as usize;
+            }
+        }
+    }
+    let hand = |x: u8| (x as usize * 2 >= n as usize) as u8;
+    let mut last = [i64::MIN / 4; 16];
+    let mut prev: Option<(i64, u8)> = None;
+    for (g, l) in groups.iter().zip(lanes) {
+        let on: Vec<u8> = l.iter().flatten().copied().collect();
+        t.notes += on.len();
+        for &x in &on {
+            if g.ms - last[x as usize] < 120 {
+                t.jack += 1;
+            }
+            last[x as usize] = g.ms;
+        }
+        if on.len() == 1 {
+            if let Some((ms, h)) = prev {
+                if g.ms - ms < 90 && h == hand(on[0]) && on[0] != 0 && on[0] + 1 != n {
+                    t.ddadak += 1;
+                }
+            }
+            prev = Some((g.ms, hand(on[0])));
+        } else if !on.is_empty() {
+            prev = None;
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = args.get(1).expect("a folder of BMS charts");
+    let max: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(300);
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().to_string();
+            n.contains("_sp_") && (n.contains("another") || n.contains("hyper"))
+        })
+        .collect();
+    files.sort();
+    let mut charts = Vec::new();
+    for p in files {
+        let bytes = std::fs::read(&p).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        if let Some(g) = read(&text) {
+            if g.len() >= 200 {
+                charts.push(g);
+            }
+        }
+        if charts.len() >= max {
+            break;
+        }
+    }
+    println!("{} charts", charts.len());
+    let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+    let report = |name: &str, t: &Tally| {
+        println!(
+            "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%",
+            pct(t.kept, t.back),
+            pct(t.shaped, t.relaned),
+            pct(t.ddadak, t.notes),
+            pct(t.jack, t.notes)
+        );
+    };
+    let mut human = Tally::default();
+    for g in &charts {
+        let own: Vec<Vec<Option<u8>>> = g
+            .iter()
+            .map(|g| g.notes.iter().map(|n| Some(n.origin)).collect())
+            .collect();
+        measure(&mut human, g, &own, 8);
+    }
+    report("IIDX (human)", &human);
+    for lanes in [6u8, 8] {
+        for (name, preset) in [
+            ("flow", Preset::Flow),
+            ("nn+rule", Preset::NeuralRule),
+            ("pattern", Preset::Pattern),
+        ] {
+            let mut t = Tally::default();
+            for (i, g) in charts.iter().enumerate() {
+                let a = Arrange {
+                    seed: i as u64 + 1,
+                    ..preset.arrange(lanes)
+                };
+                let out = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
+                measure(&mut t, g, &out, lanes);
+            }
+            report(&format!("{lanes}K {name}"), &t);
+        }
+    }
+}

@@ -345,6 +345,7 @@ pub fn help(gfdm: &crate::arrange::ArrangeSetting, desc: &OptionDesc) -> &'stati
         PresetChoice::Named(Preset::Song) => strings::HELP_GFDM_PRESET_SONG(),
         PresetChoice::Named(Preset::Neural) => strings::HELP_GFDM_PRESET_NN(),
         PresetChoice::Named(Preset::NeuralRule) => strings::HELP_GFDM_PRESET_NNR(),
+        PresetChoice::Named(Preset::Pattern) => strings::HELP_GFDM_PRESET_PAT(),
         PresetChoice::Custom => strings::HELP_GFDM_PRESET_CUSTOM(),
     }
 }
@@ -836,6 +837,7 @@ pub fn value(state: &AppState, id: OptionId) -> String {
                 PresetChoice::Named(Preset::Song) => strings::VALUE_GFDM_SONG(),
                 PresetChoice::Named(Preset::Neural) => strings::VALUE_GFDM_NN(),
                 PresetChoice::Named(Preset::NeuralRule) => strings::VALUE_GFDM_NNR(),
+                PresetChoice::Named(Preset::Pattern) => strings::VALUE_GFDM_PAT(),
                 PresetChoice::Custom => strings::VALUE_GFDM_CUSTOM(),
             }
             .to_string()

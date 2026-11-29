@@ -1221,6 +1221,10 @@ table! {
         ko "신경망+규칙",
         en "Neural + rules",
         ja "ニューラル+ルール";
+    pub VALUE_GFDM_PAT =
+        ko "패턴",
+        en "Patterns",
+        ja "パターン";
     pub VALUE_GFDM_CUSTOM =
         ko "직접 설정",
         en "Custom",
@@ -1630,6 +1634,10 @@ table! {
         ko "신경망+규칙: 신경망이 고르되, 한 레인 연타와 한 손에 몰린 빠른 노트를 피해요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane and fast runs on one hand. Another seed gives another chart.",
         ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打と片手に偏った速いノーツを避けます。シードを変えると別の譜面になります。";
+    pub HELP_GFDM_PRESET_PAT =
+        ko "패턴: 반 마디씩 짜요. 앞에 나온 소리는 같은 레인으로 반복하고, 새 구간은 계단, 지그재그, 트릴, 화음 같은 패턴으로 놓은 뒤 한 레인 연타와 억지 따닥이를 고쳐요. 시드를 바꾸면 다른 채보가 나와요.",
+        en "Patterns: laid out half a bar at a time. Sounds that came before come back on the same lanes; new parts take a pattern (stairs, zigzag, trill, chords), then quick repeats on one lane and forced double hits are fixed. Another seed gives another chart.",
+        ja "パターン: 半小節ずつ組みます。前に出た音は同じレーンで繰り返し、新しい部分は階段、ジグザグ、トリル、和音などのパターンで置いてから、同じレーンの連打と無理な二連打を直します。シードを変えると別の譜面になります。";
     pub HELP_GFDM_PRESET_CUSTOM =
         ko "직접 설정: 고급 옵션에서 고른 규칙을 그대로 써요.",
         en "Custom: uses the rules chosen in the advanced options as they are.",
