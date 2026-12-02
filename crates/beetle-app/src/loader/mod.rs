@@ -1809,7 +1809,7 @@ mod tests {
             let mut source = gfdm::GfdmSource::open(&image, key).unwrap();
             let bms = source.chart_bytes().unwrap();
             let meta = SongMetadata::from_bytes(&address, &bms).unwrap();
-            assert_eq!(meta.title, "AINOSI");
+            assert_eq!(meta.title, "ai no shirushi");
             let (chart, _, bank, _, _) =
                 load_chart_and_audio_with_seed(&meta, 0, true, &SoundPlaces::default()).unwrap();
             let music = chart
