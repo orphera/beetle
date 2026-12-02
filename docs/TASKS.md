@@ -82,6 +82,7 @@
 
 ### 디스크
 - [ ] **B52** cs-disc를 별도 저장소의 플러그인으로 빼기 ← 다음. 디스크 복호화 코드와 형식 문서를 공개 저장소 밖으로(2026-11-29 보류했다가 2026-12-02 다시 꺼냄). 앱 쪽 경계를 먼저 좁힘(지금 11개 파일이 `cs_disc::` 약 40개 항목을 씀 → 디스크 → 곡 → BMS 텍스트·PCM·그림을 주는 트레이트 하나), C ABI(`cdylib`) DLL로 읽음. 같이 옮길 것: `docs/specs`의 디스크 문서, `loader/gfdm.rs`, 실제 디스크 테스트(`tests/real_discs.rs`, `tests/disc_tempos.rs`)와 조사용 예제. 공개 저장소의 기록은 다시 쓰지 않고 cs-disc 없는 상태를 새 커밋 하나로 올리는 쪽으로 기울어 있음
+  - 2026-12-02 1단계 끝: `crates/disc-api`(트레이트 `DiscReader`→`Disc`→`DiscChart`와 데이터 타입, 드라이브 함수, GFDM 키). cs-disc는 `reader/`로 이를 구현(앱의 `loader/gfdm.rs`와 IIDX 읽기 부분이 그쪽으로 옮김). 앱은 테스트 말고는 `disc_reader.rs` 한 줄만 cs-disc를 부름, `bms-package-manager`는 `disc-api`만 씀. 다음은 2단계: 이 트레이트를 C ABI DLL(`cdylib`) 너머로 옮기고 같은 저장소에서 DLL로 실제 디스크 테스트 통과
 GFDM(GuitarFreaks & DrumMania Masterpiece Silver)은 2026-11-10 플레이 가능(d61d5c0: DM 6K, GF·베이스 4K, 영상 음악 + 다른 파트 자동 연주 + 영상 BGA). 같은 날 소리 고침(87b84ea: 음악 48kHz와 33ms 시작점, 기타 노트를 길이에서 끊기, 베이스 레벨)과 오픈 채보(18a12ad: 파트 3 트랙, 오픈 피크는 4K 네 번째 레인). 이어서 할 것 ← 다음 (자세한 것은 [specs/gfdm_ps2_disc.md](specs/gfdm_ps2_disc.md) 7·8절)
 - [x] **B22** GFDM 음악 스트림을 파트에 맞게 고르기 (2026-11-10: 드럼 채보는 스트림 3, 기타·오픈·베이스는 5, 없으면 첫 스트림(`gfdm_bms::Part::music_stream`). 근거는 스펙 4.2절의 신호 분석이고 귀로는 아직 확인 안 함 — B24)
 - [x] **B23** GFDM 곡 배너를 스테이지 그림으로(`stage_image`, `texp`의 배너 자르기 재사용, 선곡 목록에도) (2026-11-10: 200x80 배너를 4:3 검은 캔버스에, 곡의 모든 채보가 공유. 선곡 화면에서 눈으로는 아직 확인 안 함)

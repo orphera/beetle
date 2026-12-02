@@ -1,5 +1,5 @@
 //! Word pictures of game disc songs: each song's title and artist as the
-//! disc draws them (`cs_disc::popn::Mask`), kept in `.cache/names/<edition>.names`
+//! disc draws them (`disc_api::Mask`), kept in `.cache/names/<edition>.names`
 //! The file is made from the disc once, when the
 //! disc is scanned, and reused while it is newer than the disc image, the same
 //! rule `songs.cache` follows. Without it a song shows its text title.
@@ -15,15 +15,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use beetle_core::ChartId;
-use cs_disc::iidx::{Disc, NameSheets};
-use cs_disc::popn::{Mask, SongNames};
-use cs_disc::ps2tex::Rgba;
-use cs_disc::SectorReader;
+use disc_api::{Disc, Mask, SongNames};
 
 const MAGIC: &[u8; 4] = b"BNMD";
 /// Raised when the discs' names are read differently, so that older files
@@ -214,76 +210,24 @@ pub fn remove_unreadable() {
     }
 }
 
-/// Makes the names file of `slug` from `disc` when it is missing or old.
-/// `source` is the disc image's path (or the drive); `charts` lists each chart
+/// Makes the names file of `disc` when it is missing or older than
+/// `source` (the disc image's path, or the drive); `charts` lists each chart
 /// the scan made with its song id. Errors are ignored: the songs then show
 /// their text titles.
-pub fn ensure<R: io::Read + io::Seek>(
-    disc: &mut SectorReader<R>,
-    songs: &Disc,
-    slug: &str,
-    source: &str,
-    charts: &[(ChartId, u32)],
-) {
-    if is_current(slug, Path::new(source)) {
+pub fn ensure(disc: &mut dyn Disc, source: &str, charts: &[(ChartId, u32)]) {
+    let slug = disc.names_slug().to_string();
+    if is_current(&slug, Path::new(source)) {
         return;
     }
-    let mut names = Names {
+    let names = Names {
         charts: charts.to_vec(),
-        ..Names::default()
+        songs: disc.song_names().into_iter().collect(),
     };
-    let mut sheets = NameSheets::default();
-    for song in &songs.songs {
-        if let Ok(Some(song_names)) = songs.song_names_with(disc, song, &mut sheets) {
-            names.songs.insert(song.id, song_names);
-        }
-    }
     if names.songs.is_empty() {
         return;
     }
     let _ = fs::create_dir_all(DIR);
-    let _ = fs::write(path(slug), encode(&names));
-}
-
-/// The names file (`slug`) of a GuitarFreaks & DrumMania disc: each song's
-/// title strip as its word picture (`title`), no artist (the disc's record
-/// has none). Made when missing or older than `source`, like `ensure`.
-pub fn ensure_gfdm(
-    slug: &str,
-    song_ids: &[u32],
-    mut title: impl FnMut(u32) -> Option<Rgba>,
-    source: &str,
-    charts: &[(ChartId, u32)],
-) {
-    if is_current(slug, Path::new(source)) {
-        return;
-    }
-    let mut names = Names {
-        charts: charts.to_vec(),
-        ..Names::default()
-    };
-    for &id in song_ids {
-        let Some(picture) = title(id) else { continue };
-        let mask = Mask::from_rgba(&picture);
-        if mask.width == 0 {
-            continue;
-        }
-        names.songs.insert(
-            id,
-            SongNames {
-                title: Some(mask),
-                small_title: None,
-                artist: None,
-                genre: None,
-                popn: false,
-            },
-        );
-    }
-    if names.songs.is_empty() {
-        return;
-    }
-    let _ = fs::create_dir_all(DIR);
-    let _ = fs::write(path(slug), encode(&names));
+    let _ = fs::write(path(&slug), encode(&names));
 }
 
 #[cfg(test)]

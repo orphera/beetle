@@ -23,12 +23,12 @@ pub fn save_library(list: &LibraryPaths) -> std::io::Result<()> {
 
 /// The letters of the optical drives on this machine.
 pub fn optical_drives() -> Vec<char> {
-    cs_disc::drive::optical_drives()
+    disc_api::optical_drives()
 }
 
 /// The drive letter a path names when it is a bare drive (`E:`, `E:\`, `E:/`).
 pub fn as_drive_letter(path: &str) -> Option<char> {
-    cs_disc::drive::as_drive_letter(path)
+    disc_api::as_drive_letter(path)
 }
 
 /// Absolute form of an existing folder, as the collection stores it (`beetle_core::display_path`).
@@ -43,10 +43,10 @@ pub fn absolute_dir(path: &str) -> Result<String, String> {
 /// What `library.dat` stores for `path`: a drive as `E:`, a disc image or a
 /// folder as its absolute path. A drive need not hold a disc yet.
 pub fn library_entry(path: &str) -> Result<String, String> {
-    if let Some(letter) = cs_disc::drive::as_drive_letter(path) {
+    if let Some(letter) = disc_api::as_drive_letter(path) {
         return Ok(format!("{letter}:"));
     }
-    if cs_disc::is_disc_target(path) {
+    if disc_api::is_disc_target(path) {
         let p = fs::canonicalize(path).map_err(|e| format!("'{path}': {e}"))?;
         if !p.is_file() {
             return Err(format!("'{path}' is not a disc image"));
@@ -60,10 +60,10 @@ pub fn library_entry(path: &str) -> Result<String, String> {
 /// file, or a drive (with or without a disc in it).
 pub fn entry_present(entry: &str) -> bool {
     let path = std::path::Path::new(entry);
-    if cs_disc::drive::as_drive_letter(entry).is_some() {
+    if disc_api::as_drive_letter(entry).is_some() {
         return true;
     }
-    if cs_disc::is_disc_target(entry) {
+    if disc_api::is_disc_target(entry) {
         return path.is_file();
     }
     path.is_dir()

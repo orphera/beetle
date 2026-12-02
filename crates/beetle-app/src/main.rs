@@ -7,6 +7,7 @@ mod calibration;
 mod config;
 mod course_play;
 mod devtools;
+mod disc_reader;
 mod file_assoc;
 mod filters;
 mod folders;

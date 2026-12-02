@@ -1,6 +1,6 @@
 //! A parsed chart laid out again on 4, 6 or 8 lanes (`chart-arrange`, B29):
 //! BMS, IIDX and pop'n charts at another key count. GFDM charts are
-//! arranged where their BMS is made (`cs_disc::gfdm_bms`), not here.
+//! arranged where their BMS is made (the disc reader), not here.
 //!
 //! A double play chart (10K, 14K) is one wide chart to the arranger: the
 //! first side's scratch and keys, then the second side's keys and scratch,

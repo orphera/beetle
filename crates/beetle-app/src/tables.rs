@@ -9,7 +9,6 @@ use beetle_core::{
     TableIndex,
 };
 use beetle_render::strings;
-use cs_disc::iidx::{Difficulty, Style};
 
 /// Where `bpm table` keeps the tables; the same folder it writes to.
 fn tables_dir() -> PathBuf {
@@ -68,110 +67,54 @@ fn disc_dan_tables(songs: &[SongMetadata]) -> Vec<DifficultyTable> {
         .into_iter()
         .filter_map(|image| disc_dan_table(image, songs))
         .collect();
-    tables.sort_by_key(|(edition, _)| *edition as usize);
+    tables.sort_by_key(|(order, _)| *order);
     tables.into_iter().map(|(_, table)| table).collect()
 }
 
-fn disc_dan_table(
-    image: &str,
-    songs: &[SongMetadata],
-) -> Option<(cs_disc::iidx::Edition, DifficultyTable)> {
-    let mut disc = cs_disc::open(image).ok()?;
-    let edition = cs_disc::identify(&mut disc).ok()??;
-    let volume = cs_disc::Volume::open(&mut disc).ok()?;
-    let read = cs_disc::iidx::Disc::open(&mut disc, &volume, edition).ok()?;
-    let by_address = |address: &str| songs.iter().find(|s| s.file_path == address);
-    let chart_of = |id: u32, style: Style, difficulty: Difficulty| {
-        let song = read.songs.iter().find(|s| s.id == id)?;
-        let chart = song
-            .charts
+fn disc_dan_table(image: &str, songs: &[SongMetadata]) -> Option<(u32, DifficultyTable)> {
+    let mut disc = crate::disc_reader::reader()?.open(image).ok()?;
+    let table = disc.courses()?;
+    let chart_of = |key: &String| {
+        let found = songs
             .iter()
-            .find(|c| c.style == style && c.difficulty == difficulty)?;
-        let found = by_address(&disc_address(image, &chart.key(song)))?;
+            .find(|s| s.file_path == disc_address(image, key))?;
         Some(CourseChart {
             md5: Some(found.md5),
             sha256: Some(found.id),
             title: found.title.clone(),
         })
     };
-    let mut courses: Vec<CourseDef> = read
-        .dan_courses
+    let courses: Vec<CourseDef> = table
+        .courses
         .iter()
-        .filter_map(|dan| {
-            let charts = dan
-                .charts
-                .iter()
-                .map(|&(id, difficulty)| chart_of(id, dan.style, difficulty))
-                .collect::<Option<Vec<_>>>()?;
+        .filter_map(|course| {
             Some(CourseDef {
-                name: format!("{} {}", style_name(dan.style), dan.rank),
-                charts,
+                name: course.name.clone(),
+                charts: course.charts.iter().map(chart_of).collect::<Option<_>>()?,
                 // The disc does not say which lane options its dan mode
                 // allows; mirror is assumed, as in most dan tables.
-                constraints: vec![Constraint::GradeMirror],
+                constraints: if course.dan {
+                    vec![Constraint::GradeMirror]
+                } else {
+                    Vec::new()
+                },
                 trophies: Vec::new(),
-                variant: None,
+                variant: course.variant.clone(),
             })
         })
         .collect();
-    for expert in &read.expert_courses {
-        for style in [Style::Single, Style::Double] {
-            for difficulty in [Difficulty::Normal, Difficulty::Hyper, Difficulty::Another] {
-                let Some(charts) = expert
-                    .songs
-                    .iter()
-                    .map(|&id| chart_of(id, style, difficulty))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                // pop'n has one style, and its own names (EASY to EX).
-                let popn =
-                    beetle_core::DifficultyNames::Popn.name(u32::from(difficulty.bms_number()));
-                let variant = match (edition.is_popn(), popn) {
-                    (true, Some(name)) => name.to_string(),
-                    (true, None) => difficulty_name(difficulty).to_string(),
-                    (false, _) => format!("{} {}", style_name(style), difficulty_name(difficulty)),
-                };
-                courses.push(CourseDef {
-                    name: expert.name.clone(),
-                    charts,
-                    constraints: Vec::new(),
-                    trophies: Vec::new(),
-                    variant: Some(variant),
-                });
-            }
-        }
-    }
     if courses.is_empty() {
         return None;
     }
     Some((
-        edition,
+        table.order,
         DifficultyTable {
-            name: strings::fill(strings::DISC_COURSE_TABLE(), &[edition.name()]),
+            name: strings::fill(strings::DISC_COURSE_TABLE(), &[&table.game]),
             source: disc_address(image, ""),
             courses,
             ..DifficultyTable::default()
         },
     ))
-}
-
-fn style_name(style: Style) -> &'static str {
-    match style {
-        Style::Single => "SP",
-        Style::Double => "DP",
-    }
-}
-
-fn difficulty_name(difficulty: Difficulty) -> &'static str {
-    match difficulty {
-        Difficulty::Beginner => "BEGINNER",
-        Difficulty::Normal => "NORMAL",
-        Difficulty::Hyper => "HYPER",
-        Difficulty::Another => "ANOTHER",
-        Difficulty::Black => "BLACK",
-    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! Sources are the folders from `beetle_core::collection_folders` (library
 //! folders and the songs folder), the active package states in the registry,
 //! and the game discs listed in the library (`.iso` images and drives, read
-//! with `cs_disc`). A copy of a chart is a file (or package entry) whose bytes have the
+//! with the disc reader, `disc_reader`). A copy of a chart is a file (or package entry) whose bytes have the
 //! same `ChartId`; the game lists each chart once, loading the copy that
 //! `beetle_core::choose_load_index` picks among the copies in the same order
 //! `bpm` uses: folders before packages, then source, then path. Each game
@@ -278,7 +278,7 @@ pub fn scan_sources(folders: &[String], packages_root: Option<&Path>) -> Vec<Son
     // file system for every file's canonical path.
     let mut jobs: Vec<(&String, PathBuf)> = Vec::new();
     let (discs, folders): (Vec<&String>, Vec<&String>) =
-        folders.iter().partition(|f| cs_disc::is_disc_target(f));
+        folders.iter().partition(|f| disc_api::is_disc_target(f));
     boot_progress::begin(Stage::Listing, 0);
     for folder in folders {
         let root = Path::new(folder);
@@ -353,7 +353,7 @@ fn scan_sources_incremental(
     let mut current_stamps = HashMap::new();
     let mut source_cache = SourceCache::default();
     let (discs, folders): (Vec<&String>, Vec<&String>) =
-        folders.iter().partition(|f| cs_disc::is_disc_target(f));
+        folders.iter().partition(|f| disc_api::is_disc_target(f));
     boot_progress::begin(Stage::Listing, 0);
     for folder in folders {
         let root = Path::new(folder);
@@ -682,127 +682,43 @@ fn read_discs_parallel(discs: &[&String]) -> Vec<Copy> {
 }
 
 /// The charts on a game disc, each a copy with nothing missing. Nothing for
-/// a disc that cannot be read (an empty drive) or a game `cs_disc` does not know.
+/// a disc that cannot be read (an empty drive) or a game the disc reader
+/// does not read.
 fn read_disc(target: &str) -> Vec<Copy> {
     // A drive is stored as `E:`, however the library spells it.
-    let source = match cs_disc::drive::as_drive_letter(target) {
+    let source = match disc_api::as_drive_letter(target) {
         Some(letter) => format!("{letter}:"),
         None => target.to_string(),
     };
-    let Ok(mut disc) = cs_disc::open(&source) else {
+    let Some(reader) = crate::disc_reader::reader() else {
         return Vec::new();
     };
-    let trace_disc = std::env::var_os("BEETLE_DISC_TRACE").is_some();
-    if trace_disc {
-        disc.enable_trace();
-    }
-    let Ok(Some(edition)) = cs_disc::identify(&mut disc) else {
-        if let Ok(Some(title)) = cs_disc::identify_title(&mut disc) {
-            if title.code == cs_disc::gfdm::EXE_PATH || title.code == cs_disc::gf4dm3::EXE_PATH {
-                return read_gfdm_songs(source, disc);
-            }
-            println!(
-                "[library] {source}: {} ({}) is not read yet",
-                title.name, title.code
-            );
+    let mut disc = match reader.open(&source) {
+        Ok(disc) => disc,
+        Err(disc_api::DiscError::NotSupported(Some((name, code)))) => {
+            println!("[library] {source}: {name} ({code}) is not read yet");
+            return Vec::new();
         }
-        return Vec::new();
-    };
-    read_disc_songs(source, disc, edition)
-}
-
-/// The charts of a GuitarFreaks & DrumMania disc (`cs_disc::gfdm_bms`).
-fn read_gfdm_songs(source: String, mut disc: cs_disc::SectorReader<std::fs::File>) -> Vec<Copy> {
-    use cs_disc::gfdm_bms::{charts, to_bms, Song};
-    let Some(songs) = crate::loader::gfdm::GfdmDisc::read(&mut disc) else {
-        return Vec::new();
-    };
-    let mut copies = Vec::new();
-    let mut picture_keys = Vec::new();
-    for info in &songs.songs {
-        let Ok(c) = songs.song_charts(&mut disc, info) else {
-            continue;
-        };
-        let song = Song {
-            info: &c.info,
-            drums: &c.drums,
-            guitar: &c.guitar,
-            kits: &songs.kits,
-            lanes: &c.lanes,
-        };
-        for chart in charts(&c.drums, &c.guitar) {
-            let Some(bms) = to_bms(&song, chart) else {
-                continue;
-            };
-            let key = chart.key(info.id);
-            let address = disc_address(&source, &key);
-            if let Some(meta) = SongMetadata::from_bytes(&address, bms.as_bytes()) {
-                picture_keys.push((meta.picture_key(), info.id));
-                copies.push(Copy {
-                    kind: Kind::Disc,
-                    source: source.clone(),
-                    path: key,
-                    meta,
-                    sounds: Vec::new(),
-                    missing: Some(0),
-                });
-            }
-        }
-    }
-    // The rows draw each song's title strip from the disc's own picture.
-    let ids: Vec<u32> = songs.songs.iter().map(|s| s.id).collect();
-    crate::names::ensure_gfdm(
-        songs.names_slug(),
-        &ids,
-        |id| songs.title(&mut disc, id),
-        &source,
-        &picture_keys,
-    );
-    copies
-}
-
-fn read_disc_songs(
-    source: String,
-    mut disc: cs_disc::SectorReader<std::fs::File>,
-    edition: cs_disc::Edition,
-) -> Vec<Copy> {
-    use cs_disc::iidx::Disc;
-    let Ok(volume) = cs_disc::Volume::open(&mut disc) else {
-        return Vec::new();
-    };
-    let Ok(songs) = Disc::open(&mut disc, &volume, edition) else {
-        return Vec::new();
+        Err(_) => return Vec::new(),
     };
     let mut copies = Vec::new();
     let mut charts = Vec::new();
-    for song in &songs.songs {
-        for chart in &song.charts {
-            // The identity comes from the disc alone.
-            let Ok(bms) = songs.chart_bms(&mut disc, song, chart) else {
-                continue;
-            };
-            let key = chart.key(song);
-            let address = disc_address(&source, &key);
-            if let Some(meta) = SongMetadata::from_bytes(&address, bms.as_bytes()) {
-                charts.push((meta.picture_key(), song.id));
-                copies.push(Copy {
-                    kind: Kind::Disc,
-                    source: source.clone(),
-                    path: key,
-                    meta,
-                    sounds: Vec::new(),
-                    missing: Some(0),
-                });
-            }
+    for listed in disc.charts() {
+        let address = disc_address(&source, &listed.key);
+        if let Some(meta) = SongMetadata::from_bytes(&address, listed.bms.as_bytes()) {
+            charts.push((meta.picture_key(), listed.song_id));
+            copies.push(Copy {
+                kind: Kind::Disc,
+                source: source.clone(),
+                path: listed.key,
+                meta,
+                sounds: Vec::new(),
+                missing: Some(0),
+            });
         }
     }
-    crate::names::ensure(&mut disc, &songs, edition.slug(), &source, &charts);
-    if let Some(stats) = disc.read_stats() {
-        println!(
-            "[disc] scan seeks={} sectors={} locations={:?}",
-            stats.seeks, stats.sectors, stats.locations
-        );
-    }
+    // The rows draw each song's title from the disc's own pictures.
+    crate::names::ensure(disc.as_mut(), &source, &charts);
     copies
 }
 

@@ -1,199 +1,74 @@
-//! A chart on a game disc (`disc:<image or drive>::<chart key>`), read with
-//! `cs_disc`: gameplay uses the native `.ply` chart conversion, while the
-//! synthesized BMS form remains available only to legacy metadata callers.
+//! A chart on a game disc (`disc:<image or drive>::<chart key>`), read by the
+//! disc reader (`disc_api`, `crate::disc_reader`): gameplay uses the reader's
+//! native chart where it has one (IIDX and pop'n, laid out from the disc's own
+//! times), the BMS text otherwise (GuitarFreaks & DrumMania).
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
 
 use beetle_audio::{PcmBuffer, SampleBank};
 use beetle_core::bms::{TimingEvent, TimingEventKind};
 use beetle_core::{BmpId, BmsChart, BmsHeader, Lane, NoteEvent, NoteType, PlayMode, WavId};
 use beetle_render::{ColorRgba, ImageBuffer};
-use cs_disc::iidx::{sound_number, Difficulty, Disc, Style};
-use cs_disc::ply::{Command, Ply, Side};
-use cs_disc::wvb::{decode_bgm, Bank, Pcm};
-use cs_disc::{SectorReader, Volume};
+use disc_api::{DiscChart, DiscError, KeyMode, NativeChart, Pcm};
 
 use super::{progress, ChartLoadError, SongSource, StageArt, VideoSource};
 
 pub(super) struct DiscSource {
-    image: String,
-    disc: SectorReader<File>,
-    songs: Arc<Disc>,
-    song: usize,
-    chart: usize,
+    chart: Box<dyn DiscChart>,
 }
 
-/// A disc image file as it was when read: a changed file is read again.
-type Stamp = (u64, Option<SystemTime>);
-
-/// The discs read this run, by image path (`Disc::open` reads the whole
-/// executable and its tables, too slow to repeat for every chart a list
-/// row or a picture asks for). A drive is read each time: it may hold
-/// another disc by now.
-static READ_DISCS: OnceLock<Mutex<HashMap<String, (Stamp, Arc<Disc>)>>> = OnceLock::new();
-
-fn image_stamp(image: &str) -> Option<Stamp> {
-    let meta = std::fs::metadata(image).ok().filter(|m| m.is_file())?;
-    Some((meta.len(), meta.modified().ok()))
-}
-
-fn read_discs() -> std::sync::MutexGuard<'static, HashMap<String, (Stamp, Arc<Disc>)>> {
-    READ_DISCS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+impl From<DiscError> for ChartLoadError {
+    fn from(e: DiscError) -> Self {
+        match e {
+            DiscError::NotFound | DiscError::NotSupported(_) => ChartLoadError::NotFound,
+            DiscError::Unreadable => ChartLoadError::Unreadable,
+            DiscError::NotAChart => ChartLoadError::NotAChart,
+        }
+    }
 }
 
 impl DiscSource {
     pub(super) fn open(image: &str, key: &str) -> Result<Self, ChartLoadError> {
-        let mut disc = cs_disc::open(image).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => ChartLoadError::NotFound,
-            _ => ChartLoadError::Unreadable,
-        })?;
-        if std::env::var_os("BEETLE_DISC_TRACE").is_some() {
-            disc.enable_trace();
-        }
-        let stamp = image_stamp(image);
-        let kept = read_discs()
-            .get(image)
-            .filter(|(at, _)| Some(*at) == stamp)
-            .map(|(_, songs)| Arc::clone(songs));
-        let songs = match kept {
-            Some(songs) => songs,
-            None => {
-                // The drive may hold another disc by now.
-                let Ok(Some(edition)) = cs_disc::identify(&mut disc) else {
-                    return Err(ChartLoadError::NotFound);
-                };
-                let volume = Volume::open(&mut disc).map_err(|_| ChartLoadError::Unreadable)?;
-                let songs = Arc::new(
-                    Disc::open(&mut disc, &volume, edition)
-                        .map_err(|_| ChartLoadError::Unreadable)?,
-                );
-                if let Some(stamp) = stamp {
-                    read_discs().insert(image.to_string(), (stamp, Arc::clone(&songs)));
-                }
-                songs
-            }
-        };
-        let (song, chart) = songs
-            .songs
-            .iter()
-            .enumerate()
-            .find_map(|(i, s)| {
-                s.charts
-                    .iter()
-                    .position(|c| c.key(s) == key)
-                    .map(|c| (i, c))
-            })
-            .ok_or(ChartLoadError::NotFound)?;
+        let reader = crate::disc_reader::reader().ok_or(ChartLoadError::NotFound)?;
         Ok(Self {
-            image: image.to_string(),
-            disc,
-            songs,
-            song,
-            chart,
+            chart: reader.open_chart(image, key)?,
         })
     }
 
-    fn song(&self) -> &cs_disc::iidx::Song {
-        &self.songs.songs[self.song]
-    }
-
-    fn slot(&self) -> &cs_disc::iidx::Chart {
-        &self.song().charts[self.chart]
-    }
-
-    fn stage_art(&self, picture: cs_disc::ps2tex::Rgba) -> StageArt {
-        let decoded = if self.songs.edition.is_popn() {
-            picture.letterboxed_4_3()
-        } else {
-            picture.centered_4_3()
-        };
-        let mut image =
-            ImageBuffer::new(decoded.width, decoded.height, ColorRgba::new(0, 0, 0, 255));
-        for (out, [r, g, b, a]) in image.pixels.iter_mut().zip(decoded.pixels) {
-            *out = ColorRgba::new(r, g, b, a);
-        }
-        image
-    }
-
-    /// Every sound the chart plays, decoded at its bank volume (the BGM
-    /// stream under its cue), by the chart's sound ids.
+    /// Every sound the chart names, decoded at its bank volume, by the
+    /// chart's sound ids.
     fn decode_sounds(&mut self, chart: &BmsChart) -> HashMap<WavId, Pcm> {
-        let slot = self.slot();
-        let (wvb, bgm) = self.song().sound_files(slot.style, slot.difficulty);
-        let wvb_bytes = wvb.and_then(|f| self.songs.read_file(&mut self.disc, f).ok());
-        let key_sounds = wvb_bytes.as_deref().and_then(|b| Bank::parse(b).ok());
-        // The song's other banks, read when a sound is not in the chart's.
-        let mut other_bytes: Option<Vec<Vec<u8>>> = None;
-
-        // Sound numbers by the names the synthesized chart gave them.
-        let mut wanted: Vec<_> = chart.header.wav_table.iter().collect();
-        wanted.sort_by_key(|(id, _)| **id);
-        let mut decoded = HashMap::new();
-        for (&wav_id, name) in wanted {
-            let Some(n) = sound_number(name) else {
-                continue;
-            };
-            if Some(n) == self.songs.edition.bgm_pair_sound() {
-                continue;
-            }
-            // The cue that starts the chart's BGM stream.
-            let pcm = if n == self.songs.edition.bgm_sound() {
-                bgm.and_then(|f| self.songs.read_file(&mut self.disc, f).ok())
-                    .and_then(|b| decode_bgm(&b).ok())
-            } else {
-                key_sounds
-                    .as_ref()
-                    .and_then(|bank| bank.decode(n))
-                    .and_then(Result::ok)
-                    .or_else(|| {
-                        let song = &self.songs.songs[self.song];
-                        let others = other_bytes.get_or_insert_with(|| {
-                            song.key_banks()
-                                .into_iter()
-                                .filter(|&f| Some(f) != wvb)
-                                .filter_map(|f| self.songs.read_file(&mut self.disc, f).ok())
-                                .collect()
-                        });
-                        others
-                            .iter()
-                            .find_map(|bytes| Bank::parse(bytes).ok()?.decode(n)?.ok())
-                    })
-            };
-            if let Some(pcm) = pcm {
-                decoded.insert(wav_id, pcm);
-                progress::set_done(decoded.len());
-            }
-        }
-        decoded
+        let wanted: Vec<(u16, &str)> = chart
+            .header
+            .wav_table
+            .iter()
+            .map(|(id, name)| (id.0, name.as_str()))
+            .collect();
+        self.chart
+            .sounds(&wanted, &mut progress::set_done)
+            .into_iter()
+            .map(|(id, pcm)| (WavId(id), pcm))
+            .collect()
     }
 
-    /// The chart's BGM cue, if it has one.
+    /// The chart's music stream, if it has one.
     fn bgm_id(&self, chart: &BmsChart) -> Option<WavId> {
-        let cue = self.songs.edition.bgm_sound();
         chart
             .header
             .wav_table
             .iter()
-            .find(|(_, name)| sound_number(name) == Some(cue))
+            .find(|(_, name)| self.chart.is_music(name))
             .map(|(&id, _)| id)
     }
 }
 
-impl Drop for DiscSource {
-    fn drop(&mut self) {
-        if let Some(stats) = self.disc.read_stats() {
-            println!(
-                "[disc] seeks={} sectors={} locations={:?}",
-                stats.seeks, stats.sectors, stats.locations
-            );
-        }
+/// A picture as the renderer's image.
+fn image(picture: disc_api::Rgba) -> StageArt {
+    let mut image = ImageBuffer::new(picture.width, picture.height, ColorRgba::new(0, 0, 0, 255));
+    for (out, [r, g, b, a]) in image.pixels.iter_mut().zip(picture.pixels) {
+        *out = ColorRgba::new(r, g, b, a);
     }
+    image
 }
 
 /// 16-bit mono or stereo PCM as the mixer's interleaved stereo floats, at `gain`.
@@ -212,39 +87,11 @@ pub(super) fn to_buffer(pcm: &Pcm, gain: f32) -> PcmBuffer {
 
 impl SongSource for DiscSource {
     fn native_chart(&mut self) -> Result<Option<BmsChart>, ChartLoadError> {
-        let slot = &self.songs.songs[self.song].charts[self.chart];
-        let ply = self
-            .songs
-            .chart_ply(&mut self.disc, slot)
-            .map_err(|_| ChartLoadError::NotAChart)?;
-        let slot = self.slot();
-        let mode = if self.songs.edition.is_popn() {
-            PlayMode::Keys9
-        } else if slot.style == Style::Double {
-            PlayMode::Keys14
-        } else {
-            PlayMode::Keys7
-        };
-        native_ply_chart(
-            &ply,
-            self.song().title.clone(),
-            slot.level,
-            slot.difficulty.bms_number(),
-            mode,
-        )
-        .filter(|chart| !chart.notes.is_empty())
-        .ok_or(ChartLoadError::NotAChart)
-        .map(Some)
+        Ok(self.chart.native()?.map(bms_chart))
     }
 
     fn chart_bytes(&mut self) -> Result<Vec<u8>, ChartLoadError> {
-        // Compatibility path for `read_chart_bytes` and metadata tooling. The
-        // gameplay loader calls `native_chart` first and never enters here.
-        let song = &self.songs.songs[self.song];
-        self.songs
-            .chart_bms(&mut self.disc, song, &song.charts[self.chart])
-            .map(String::into_bytes)
-            .map_err(|_| ChartLoadError::NotAChart)
+        Ok(self.chart.bms()?.into_bytes())
     }
 
     fn sounds(&mut self, chart: &BmsChart) -> (SampleBank, usize) {
@@ -262,55 +109,34 @@ impl SongSource for DiscSource {
         HashMap::new()
     }
 
-    /// The song's background video. The chart has no BGA events, so the
-    /// game plays it from the start of the chart.
+    /// The song's background video. The chart has no BGA events, so it
+    /// plays from the start of the chart.
     fn videos(&mut self, _: &BmsChart) -> HashMap<BmpId, VideoSource> {
-        let Some(bytes) = self
-            .song()
-            .video
-            .and_then(|file| self.songs.read_file(&mut self.disc, file).ok())
-        else {
+        let Some((bytes, display_aspect)) = self.chart.video() else {
             return HashMap::new();
         };
         let source = VideoSource::Memory {
             bytes: bytes.into(),
             filename_hint: Some("bga.mpg".to_string()),
-            display_aspect: self.songs.edition.video_aspect(),
+            display_aspect,
         };
         HashMap::from([(BmpId(1), source)])
     }
 
-    /// The song's stage art (loading card, or a pop'n song's banner), on a
-    /// 4:3 canvas.
     fn stage_key(&mut self) -> Option<String> {
-        let song = &self.songs.songs[self.song];
-        // IIDX shows ANOTHER its own card; pop'n's banner is the same for all.
-        let another = song.charts[self.chart].difficulty == Difficulty::Another
-            && !self.songs.edition.is_popn();
-        let (at, size, index) = self.songs.stage_extent(song)?;
-        Some(format!("disc:{}@{at}+{size}#{index}:{another}", self.image))
+        self.chart.stage_key()
     }
 
     fn select_art_key(&mut self) -> Option<String> {
-        let song = &self.songs.songs[self.song];
-        let (at, size, index) = self.songs.stagefile_extent(song)?;
-        Some(format!("disc-stagefile:{}@{at}+{size}#{index}", self.image))
+        self.chart.select_art_key()
     }
 
     fn select_art(&mut self) -> Option<StageArt> {
-        let song = &self.songs.songs[self.song];
-        let picture = self.songs.stagefile_image(&mut self.disc, song).ok()??;
-        Some(self.stage_art(picture))
+        self.chart.select_art().map(image)
     }
 
     fn stage_image(&mut self) -> Option<StageArt> {
-        let song = &self.songs.songs[self.song];
-        let another = song.charts[self.chart].difficulty == Difficulty::Another;
-        let picture = self
-            .songs
-            .stage_image(&mut self.disc, song, another)
-            .ok()??;
-        Some(self.stage_art(picture))
+        self.chart.stage_image().map(image)
     }
 }
 
@@ -475,138 +301,107 @@ pub(crate) fn write_mix(image: &str, key: &str, out: &std::path::Path) -> Result
     Ok(())
 }
 
-fn native_ply_chart(
-    ply: &Ply,
-    title: String,
-    level: u8,
-    difficulty: u8,
-    mode: PlayMode,
-) -> Option<BmsChart> {
+/// A native disc chart as the player's chart. Its sounds are named as the
+/// reader names them (`NativeChart::sound_name`).
+fn bms_chart(native: NativeChart) -> BmsChart {
+    let mode = match native.mode {
+        Some(KeyMode::Keys9) => PlayMode::Keys9,
+        Some(KeyMode::Keys14) => PlayMode::Keys14,
+        _ => PlayMode::Keys7,
+    };
     let double = mode == PlayMode::Keys14;
     let mut chart = BmsChart {
         header: BmsHeader {
-            title,
-            play_level: level as u32,
-            difficulty: Some(difficulty as u32),
+            title: native.title,
+            play_level: native.level as u32,
+            difficulty: Some(native.difficulty as u32),
             player: if double { 3 } else { 1 },
             declared_mode: Some(mode),
+            bpm: native.initial_bpm,
             ..Default::default()
         },
         ..Default::default()
     };
-    // The bars, tempos and snapped positions the BMS conversion writes
-    // (`ply_bms`): bar lines fitted against frame rounding, and the stored
-    // tempo ratios inside a bar whose tempo changes.
-    let layout = cs_disc::ply_bms::Layout::of(ply).ok()?;
-    let bar_beats: Vec<f64> = layout.bar_beats().collect();
-    for (bar, &beats) in bar_beats.iter().enumerate() {
+    for (bar, &beats) in native.bar_beats.iter().enumerate() {
         if beats != 4.0 {
             chart.measure_lengths.insert(bar as u32, beats / 4.0);
         }
     }
-    chart.header.bpm = layout.initial_bpm();
-    for (bar, fraction, bpm) in layout.tempo_changes() {
+    for &(bar, fraction, bpm) in &native.tempo_changes {
         chart.timing_events.push(TimingEvent {
             measure: bar as u32,
             fraction,
             kind: TimingEventKind::BpmChange(bpm),
         });
     }
-    let pos = |ms: f64| {
-        let (bar, fraction) = layout.position(ms);
-        (bar as u32, fraction)
-    };
-    let mut samples = std::collections::HashMap::<(bool, u8), WavId>::new();
-    for event in &ply.events {
-        let ms = ply.millis(event.time);
-        let (measure, fraction) = pos(ms);
-        match event.command {
-            Command::Sample { side, lane, sound } => {
-                samples.insert((side == Side::P2, lane), WavId(sound));
-                chart
-                    .header
-                    .wav_table
-                    .insert(WavId(sound), format!("{sound:04}.wav"));
-            }
-            Command::Note { side, lane, length } => {
-                // Notes at time 0 are not notes: lane 0 there carries the
-                // side's note count in steps of up to 250 (`ply::Command::Note`).
-                if event.time == 0 {
-                    continue;
-                }
-                let source_lane = lane;
-                let lane = match (side, lane) {
-                    // pop'n buttons 1–9.
-                    (Side::P1, n @ 0..=8) if mode == PlayMode::Keys9 => [
-                        Lane::Key1,
-                        Lane::Key2,
-                        Lane::Key3,
-                        Lane::Key4,
-                        Lane::Key5,
-                        Lane::Key6,
-                        Lane::Key7,
-                        Lane::Key8,
-                        Lane::Key9,
-                    ][n as usize],
-                    (Side::P1, 7) => Lane::Scratch,
-                    (Side::P2, 7) => Lane::P2Scratch,
-                    (Side::P1, n @ 0..=6) => [
-                        Lane::Key1,
-                        Lane::Key2,
-                        Lane::Key3,
-                        Lane::Key4,
-                        Lane::Key5,
-                        Lane::Key6,
-                        Lane::Key7,
-                    ][n as usize],
-                    (Side::P2, n @ 0..=6) => [
-                        Lane::P2Key1,
-                        Lane::P2Key2,
-                        Lane::P2Key3,
-                        Lane::P2Key4,
-                        Lane::P2Key5,
-                        Lane::P2Key6,
-                        Lane::P2Key7,
-                    ][n as usize],
-                    _ => continue,
-                };
-                let wav = samples.get(&(side == Side::P2, source_lane)).copied();
-                let kind = if length == 0 {
-                    NoteType::Tap
-                } else {
-                    NoteType::LongNoteStart
-                };
-                chart.notes.push(NoteEvent {
-                    measure,
-                    fraction,
-                    lane,
-                    wav_id: wav,
-                    note_type: kind,
-                });
-                if length != 0 {
-                    let (m, f) = pos(ply.millis(event.time + length as u32));
-                    chart.notes.push(NoteEvent {
-                        measure: m,
-                        fraction: f,
-                        lane,
-                        wav_id: wav,
-                        note_type: NoteType::LongNoteEnd,
-                    });
-                }
-            }
-            Command::Auto { sound, .. } => {
-                chart.bgm_notes.push((measure, fraction, WavId(sound)));
-                chart
-                    .header
-                    .wav_table
-                    .insert(WavId(sound), format!("{sound:04}.wav"));
-            }
-            _ => {}
+    for &sound in &native.sounds {
+        chart
+            .header
+            .wav_table
+            .insert(WavId(sound), NativeChart::sound_name(sound));
+    }
+    const KEYS: [Lane; 9] = [
+        Lane::Key1,
+        Lane::Key2,
+        Lane::Key3,
+        Lane::Key4,
+        Lane::Key5,
+        Lane::Key6,
+        Lane::Key7,
+        Lane::Key8,
+        Lane::Key9,
+    ];
+    const P2_KEYS: [Lane; 7] = [
+        Lane::P2Key1,
+        Lane::P2Key2,
+        Lane::P2Key3,
+        Lane::P2Key4,
+        Lane::P2Key5,
+        Lane::P2Key6,
+        Lane::P2Key7,
+    ];
+    for note in &native.notes {
+        let lane = match note.lane {
+            n if mode == PlayMode::Keys9 => match KEYS.get(n as usize) {
+                Some(&lane) => lane,
+                None => continue,
+            },
+            n @ 0..=6 => KEYS[n as usize],
+            7 => Lane::Scratch,
+            n @ 8..=14 => P2_KEYS[n as usize - 8],
+            15 => Lane::P2Scratch,
+            _ => continue,
+        };
+        let wav_id = note.sound.map(WavId);
+        chart.notes.push(NoteEvent {
+            measure: note.bar,
+            fraction: note.fraction,
+            lane,
+            wav_id,
+            note_type: if note.end.is_some() {
+                NoteType::LongNoteStart
+            } else {
+                NoteType::Tap
+            },
+        });
+        if let Some((measure, fraction)) = note.end {
+            chart.notes.push(NoteEvent {
+                measure,
+                fraction,
+                lane,
+                wav_id,
+                note_type: NoteType::LongNoteEnd,
+            });
         }
     }
+    chart.bgm_notes = native
+        .autos
+        .iter()
+        .map(|&(bar, fraction, sound)| (bar, fraction, WavId(sound)))
+        .collect();
     chart.total_notes_count = chart.notes.len();
-    chart.max_measure = bar_beats.len().saturating_sub(1) as u32;
-    Some(chart)
+    chart.max_measure = native.bar_beats.len().saturating_sub(1) as u32;
+    chart
 }
 
 #[cfg(test)]

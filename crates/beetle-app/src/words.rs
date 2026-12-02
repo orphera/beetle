@@ -8,7 +8,7 @@
 
 use beetle_core::ChartId;
 use beetle_render::words::{Word, WordRegions};
-use cs_disc::popn::Mask;
+use disc_api::Mask;
 
 use crate::folders::ListEntry;
 use crate::state::AppState;

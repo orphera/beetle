@@ -13,7 +13,6 @@ use beetle_core::{
 use beetle_render::{strings, ImageBuffer};
 
 mod disc;
-pub(crate) mod gfdm;
 pub(crate) use disc::write_mix;
 mod folder;
 mod package;
@@ -204,9 +203,6 @@ fn open_source(file_path: &str) -> Result<Box<dyn SongSource>, ChartLoadError> {
         SongAddress::Folder { file } => Ok(Box::new(folder::FolderSource::new(file))),
         SongAddress::Package { bmsp, entry } => {
             Ok(Box::new(package::PackageSource::open(bmsp, entry)?))
-        }
-        SongAddress::Disc { image, chart } if gfdm::GfdmSource::is_key(chart) => {
-            Ok(Box::new(gfdm::GfdmSource::open(image, chart)?))
         }
         SongAddress::Disc { image, chart } => Ok(Box::new(disc::DiscSource::open(image, chart)?)),
     }
@@ -1806,7 +1802,7 @@ mod tests {
         };
         for key in ["gfdm/120/dm2", "gfdm/120/gf3", "gfdm/120/bass3"] {
             let address = beetle_core::disc_address(&image, key);
-            let mut source = gfdm::GfdmSource::open(&image, key).unwrap();
+            let mut source = disc::DiscSource::open(&image, key).unwrap();
             let bms = source.chart_bytes().unwrap();
             let meta = SongMetadata::from_bytes(&address, &bms).unwrap();
             assert_eq!(meta.title, "ai no shirushi");
@@ -1873,7 +1869,7 @@ mod tests {
             ),
         ] {
             let address = beetle_core::disc_address(&image, key);
-            let mut source = gfdm::GfdmSource::open(&image, key).unwrap();
+            let mut source = disc::DiscSource::open(&image, key).unwrap();
             let bms = source.chart_bytes().unwrap();
             let meta = SongMetadata::from_bytes(&address, &bms).unwrap();
             assert_eq!(meta.title, "CLASSIC PARTY 3");
@@ -1909,7 +1905,20 @@ mod tests {
             assert!(stage.pixels.iter().all(|p| p.a == 255));
 
             // Note times against the disc's (1/300 s).
-            let c = &source.charts;
+            let c = {
+                let mut d = cs_disc::open(&image).unwrap();
+                let volume = cs_disc::Volume::open(&mut d).unwrap();
+                let index = cs_disc::gfdm::Disc::open(&mut d, &volume).unwrap().unwrap();
+                let (id, _) = disc_api::gfdm::ChartRef::parse(key).unwrap();
+                let info = index
+                    .songs(&mut d)
+                    .unwrap()
+                    .into_iter()
+                    .find(|s| s.info.id == id)
+                    .unwrap()
+                    .info;
+                index.song_charts(&mut d, &info).unwrap()
+            };
             let track = if key.contains("/dm3") {
                 c.drums
                     .tracks

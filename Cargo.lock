@@ -120,6 +120,7 @@ dependencies = [
  "bms-package-manager",
  "chart-arrange",
  "cs-disc",
+ "disc-api",
  "hound",
  "rtrb",
  "winit",
@@ -229,7 +230,7 @@ dependencies = [
  "beetle-render",
  "bms-package",
  "claxon",
- "cs-disc",
+ "disc-api",
  "flacenc",
  "hound",
  "serde",
@@ -527,6 +528,7 @@ version = "0.1.0"
 dependencies = [
  "beetle-core",
  "chart-arrange",
+ "disc-api",
 ]
 
 [[package]]
@@ -569,6 +571,13 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
+]
+
+[[package]]
+name = "disc-api"
+version = "0.1.0"
+dependencies = [
+ "chart-arrange",
 ]
 
 [[package]]

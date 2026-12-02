@@ -16,7 +16,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use beetle_core::{disc_address, PlayMode, SongAddress, SongMetadata};
 use chart_arrange::{Arrange, Preset, LANE_COUNTS, MAX_MIX, MAX_NOISE, MAX_RUN};
-use cs_disc::gfdm_bms::ChartRef;
+use disc_api::gfdm::ChartRef;
 
 /// Which features an arranged chart gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,7 +268,7 @@ pub fn is_arranged_address(address: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// A GFDM chart: the arranged chart has its own address, and is made
-    /// where its BMS is (`cs_disc::gfdm_bms`).
+    /// where its BMS is (the disc reader).
     Address(String, PlayMode),
     /// Any other chart: the loader lays the parsed chart out again
     /// (`arrange_chart`).
