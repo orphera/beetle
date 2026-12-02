@@ -43,6 +43,7 @@
 
 설계와 확정된 결정은 [plans/2026-10-22-missing-chart-fetch-in-app.md](plans/2026-10-22-missing-chart-fetch-in-app.md)를 참조합니다. 받기 규칙(직접 링크·IR 페이지·해시 확인·`songs/<표>/<#>` 보관)은 [plans/2026-10-09-missing-chart-download-design.md](plans/2026-10-09-missing-chart-download-design.md)를 그대로 따릅니다.
 
+- [ ] **N1a** 7z(LZMA/LZMA2) 풀기: Ginger Rush(`direct/<md5>`)가 주는 파일이 모두 7z라 N1의 첫 받는 곳에 필요. 크레이트 후보 비교와 크기 측정(B15와 겹침)
 - [ ] **N1** 받기 로직(직접 링크, IR 페이지 링크, 해시 확인, 보관)을 `bms-package-manager`의 한 진입점으로 모으고 보고 구조체를 돌려주게 하기. `bpm`·`bpm-gui`도 같은 함수를 부름 ← 다음
 - [ ] **N2** 선곡 필터 줄에 "없는 곡 포함": 켜면 난이도표 폴더에 가지지 않은 곡이 흐린 행으로 섞여 보임("없음" / "본체 필요")
 - [ ] **N3** 없는 곡 행의 곡 메뉴: "받기"(받기 전에 링크 목록을 보여 주고 확인, 워커에서 받기, 진행 토스트, 해시 확인, 다시 읽고 커서 이동), "본체 페이지 열기"(브라우저)
