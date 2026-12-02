@@ -39,12 +39,13 @@ pub enum DialogKind {
         title: String,
         folder: PathBuf,
     },
-    /// Download the zip links that an IR chart page lists for the selected entry
-    /// into `folder`. `others` counts the links that are not zip files.
+    /// Download the links found for the selected entry (Ginger Rush, the
+    /// table's pack, the IR page; `bms_package_manager::fetch`) into `folder`.
+    /// `others` counts the links only a browser opens.
     TableFetchIr {
         title: String,
         folder: PathBuf,
-        links: Vec<(&'static str, String)>,
+        links: Vec<bms_package_manager::fetch::FetchLink>,
         others: usize,
     },
     /// Add the selected table entry from a downloaded song archive.
@@ -427,22 +428,26 @@ Enter 확인 · Esc 닫기 · F5 새로고침 · Ctrl+V 붙여넣기"
                 links,
                 others,
             } => {
-                v.title = "IR에서 찾은 채보를 받을까요?".into();
+                v.title = "찾은 파일을 받을까요?".into();
                 v.wide = true;
                 let mut body = vec![format!(
                     "'{title}'의 압축 파일 {}개를 내려받아요.",
                     links.len()
                 )];
-                for (label, url) in links {
-                    let what = if *label == "body" {
-                        "곡 파일(본체)"
-                    } else {
-                        "채보(차분)"
+                for link in links {
+                    use bms_package_manager::fetch::LinkKind;
+                    let what = match link.kind {
+                        LinkKind::Ginger => "곡 전체(Ginger Rush)",
+                        LinkKind::IrBody => "곡 파일(본체, IR)",
+                        LinkKind::TableDiff => "채보(차분)",
+                        LinkKind::IrDiff => "채보(차분, IR)",
                     };
-                    body.push(format!("{what}: {}", shorten_url(url)));
+                    body.push(format!("{what}: {}", shorten_url(&link.url)));
                 }
                 if *others > 0 {
-                    body.push(format!("zip이 아닌 링크 {others}개는 받지 않아요."));
+                    body.push(format!(
+                        "브라우저로만 열 수 있는 링크 {others}개는 받지 않아요."
+                    ));
                 }
                 body.push(format!("저장 위치: {}", folder.display()));
                 v.body = body;

@@ -1,8 +1,8 @@
 //! Fetching the difference (差分) packs that a difficulty table links directly.
 //!
-//! Only links that answer with a zip file are fetched (see `is_direct_pack`).
-//! The Stella IR page (`ir.rs`) also lists archives, which may be rar or 7z.
-//! Every other link is a page, and is left to the user. A pack is unpacked in a
+//! Only links known to answer with an archive are fetched (see `is_direct_pack`,
+//! and `fetch.rs` for Ginger Rush and the Stella IR page). Every other link is
+//! a page, and is left to the user. A pack is unpacked in a
 //! scratch folder, and it is kept only when one of its charts has the hash that
 //! the table entry names. The whole pack is kept, so its key sounds come with it.
 
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// Largest pack accepted, compressed. Packs in the Satellite and Stella tables are far smaller.
 pub const MAX_PACK_BYTES: u64 = 100 * 1024 * 1024;
 
-/// Largest total size a zip pack may declare when unpacked. Checked from the
+/// Largest total size a zip or 7z pack may declare when unpacked. Checked from the
 /// archive headers before anything is written.
 pub const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -107,6 +107,12 @@ pub fn keep_pack(
     {
         check_zip_size(archive_path, MAX_UNPACKED_BYTES)?;
     }
+    if archive_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("7z"))
+    {
+        check_seven_zip_size(archive_path, MAX_UNPACKED_BYTES)?;
+    }
     let unpacked = scratch.join("unpacked");
     let _ = fs::remove_dir_all(&unpacked);
     extract_archive(archive_path, &unpacked).map_err(|e| format!("cannot unpack: {e}"))?;
@@ -127,6 +133,19 @@ pub fn keep_pack(
     };
     copy_new_files(&unpacked, pack_dir, &mut kept)?;
     Ok(kept)
+}
+
+/// Fails when the entries of the 7z at `path` declare more than `limit` bytes
+/// in total. Only the headers are read, so nothing is unpacked.
+pub fn check_seven_zip_size(path: &Path, limit: u64) -> Result<(), String> {
+    let archive = sevenz_rust2::Archive::open(path).map_err(|e| format!("not a valid 7z: {e}"))?;
+    let total: u64 = archive.files.iter().map(|f| f.size()).sum();
+    if total > limit {
+        return Err(format!(
+            "the pack unpacks to {total} bytes, more than the {limit} allowed"
+        ));
+    }
+    Ok(())
 }
 
 /// Fails when the entries of the zip at `zip_path` declare more than `limit` bytes

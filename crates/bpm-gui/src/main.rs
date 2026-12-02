@@ -1431,10 +1431,22 @@ fn table_start_diff(state: &mut AppState) {
         move |_| {
             let _ = fs::remove_dir_all(&scratch);
             let client = bms_package_manager::HttpClient::new();
-            let result =
-                bms_package_manager::table_ops::fetch_diff(&client, &entry, &scratch, &folder);
+            let link = bms_package_manager::fetch::FetchLink {
+                kind: bms_package_manager::fetch::LinkKind::TableDiff,
+                url: entry.url_diff.clone(),
+            };
+            let result = bms_package_manager::fetch::fetch_link(
+                &client,
+                &entry,
+                &link,
+                &scratch,
+                &folder,
+                bms_package_manager::NoopProgressCallback,
+            );
             let _ = fs::remove_dir_all(&scratch);
-            let kept = result.map_err(|e| format!("채보를 받지 못했어요: {e}"))?;
+            let kept = result
+                .map_err(|e| format!("채보를 받지 못했어요: {e}"))?
+                .kept;
             if kept.matching == 0 {
                 return Err(
                     "받은 파일에 이 곡의 채보가 없어요 (버전이 다를 수 있어요). 아무것도 저장하지 않았어요."
@@ -1458,10 +1470,11 @@ struct IrPending {
     /// The entry that was looked up. Its hash decides what is kept, so it is
     /// not read again from the selection, which may have moved.
     entry: beetle_core::TableEntry,
-    found: Arc<Mutex<Option<bms_package_manager::ir::IrLinks>>>,
+    found: Arc<Mutex<Option<bms_package_manager::fetch::Links>>>,
 }
 
-/// Reads the selected entry's IR chart page for its download links, in the background.
+/// Looks for the selected entry online (Ginger Rush, the table's pack, the IR
+/// page; `bms_package_manager::fetch::find_links`), in the background.
 fn table_ask_ir(state: &mut AppState) {
     let (Some(row), Some(entry), Some(table)) = (
         state.tables.selected_row().cloned(),
@@ -1470,10 +1483,11 @@ fn table_ask_ir(state: &mut AppState) {
     ) else {
         return;
     };
-    let Some(md5) = entry.md5 else {
-        state.err("이 곡은 난이도표에 MD5가 없어서 IR에서 찾을 수 없어요");
+    if entry.md5.is_none() {
+        state.err("이 곡은 난이도표에 MD5가 없어서 온라인에서 찾을 수 없어요");
         return;
-    };
+    }
+    let lookup = entry.clone();
     if state.busy() {
         return;
     }
@@ -1487,16 +1501,24 @@ fn table_ask_ir(state: &mut AppState) {
         found,
     });
     state.start_task(
-        format!("'{title}' IR 페이지 읽는 중"),
-        "IR 페이지를 읽는 중...",
+        format!("'{title}' 온라인에서 찾는 중"),
+        "Ginger Rush와 IR에서 찾는 중...",
         TaskKind::IrLookup,
         move |_| {
+            use bms_package_manager::fetch;
             let client = bms_package_manager::HttpClient::new();
-            let links = bms_package_manager::ir::fetch_chart_links(&client, &md5)?;
+            let links = fetch::find_links(
+                &client,
+                &lookup,
+                fetch::Sources {
+                    ginger: true,
+                    ir: true,
+                },
+            );
             *slot
                 .lock()
-                .map_err(|_| "IR 결과를 전하지 못했어요".to_string())? = Some(links);
-            Ok("IR 페이지를 읽었어요".to_string())
+                .map_err(|_| "찾은 결과를 전하지 못했어요".to_string())? = Some(links);
+            Ok("찾기를 마쳤어요".to_string())
         },
     );
 }
@@ -1505,18 +1527,23 @@ fn table_ask_ir(state: &mut AppState) {
 fn table_ir_ready(state: &mut AppState, pending: IrPending) {
     // Opening the dialog now would replace whatever the user has open.
     if state.dialog.is_some() {
-        state.err("다른 창을 닫은 뒤 'IR에서 채보 찾기'를 다시 눌러 주세요");
+        state.err("다른 창을 닫은 뒤 '온라인에서 찾아 받기'를 다시 눌러 주세요");
         return;
     }
     let links = pending.found.lock().ok().and_then(|mut slot| slot.take());
     let Some(links) = links else {
-        state.err("IR 페이지의 링크를 받지 못했어요");
+        state.err("찾은 링크를 받지 못했어요");
         return;
     };
-    let (zips, others) = bms_package_manager::ir::split_zip_links(links);
-    if zips.is_empty() {
+    if links.fetch.is_empty() {
+        let why = links.problems.join("; ");
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({why})")
+        };
         state.err(format!(
-            "'{}'의 IR 페이지에 받을 수 있는 zip 파일이 없어요",
+            "'{}'을 받을 수 있는 곳을 찾지 못했어요. '채보 페이지 열기'나 '곡 파일 받으러 가기'로 브라우저에서 받아 주세요.{why}",
             pending.title
         ));
         return;
@@ -1525,18 +1552,19 @@ fn table_ir_ready(state: &mut AppState, pending: IrPending) {
     state.open_dialog(DialogKind::TableFetchIr {
         title: pending.title,
         folder: pending.folder,
-        links: zips,
-        others: others.len(),
+        others: links.browser.len(),
+        links: links.fetch,
     });
 }
 
-/// Downloads the chosen zip links of an IR chart page into the chart's folder.
-/// Each pack is kept only when one of its charts has the entry's hash.
+/// Downloads the found links into the chart's folder, in order, stopping once
+/// a Ginger Rush package had the chart (it is the whole song). Each pack is
+/// kept only when one of its charts has the entry's hash.
 fn table_start_ir(
     state: &mut AppState,
     title: String,
     folder: PathBuf,
-    links: Vec<(&'static str, String)>,
+    links: Vec<bms_package_manager::fetch::FetchLink>,
 ) {
     let Some(entry) = state.ir_entry.take() else {
         state.err("채보를 받을 곡을 다시 찾아 주세요");
@@ -1544,7 +1572,7 @@ fn table_start_ir(
     };
     let total = links.len();
     state.start_task(
-        format!("'{title}' IR에서 받는 중"),
+        format!("'{title}' 받는 중"),
         "내려받아 확인하는 중...",
         TaskKind::Adds,
         move |r| {
@@ -1553,25 +1581,34 @@ fn table_start_ir(
             let mut copied_total = 0;
             let mut skipped_total = 0;
             let mut failures = Vec::new();
-            for (i, (label, url)) in links.iter().enumerate() {
+            for (i, link) in links.iter().enumerate() {
                 if r.cancelled() {
                     return Err("취소했어요".to_string());
                 }
-                r.progress("내려받는 중", i + 1, total, url);
+                r.progress("내려받는 중", i + 1, total, &link.url);
                 let scratch =
                     std::env::temp_dir().join(format!("bpm-gui-ir-{}-{i}", std::process::id()));
-                let _ = fs::remove_dir_all(&scratch);
-                let result = bms_package_manager::table_ops::fetch_pack(
-                    &client, url, &entry, &scratch, &folder,
+                let result = bms_package_manager::fetch::fetch_link(
+                    &client,
+                    &entry,
+                    link,
+                    &scratch,
+                    &folder,
+                    bms_package_manager::NoopProgressCallback,
                 );
                 let _ = fs::remove_dir_all(&scratch);
                 match result {
-                    Ok(kept) => {
-                        kept_total += kept.matching;
-                        copied_total += kept.copied;
-                        skipped_total += kept.skipped;
+                    Ok(report) => {
+                        kept_total += report.kept.matching;
+                        copied_total += report.kept.copied;
+                        skipped_total += report.kept.skipped;
+                        if report.kept.matching > 0
+                            && link.kind == bms_package_manager::fetch::LinkKind::Ginger
+                        {
+                            break;
+                        }
                     }
-                    Err(e) => failures.push(format!("{label}: {e}")),
+                    Err(e) => failures.push(format!("{}: {e}", link.kind.label())),
                 }
             }
             let skipped = if failures.is_empty() {

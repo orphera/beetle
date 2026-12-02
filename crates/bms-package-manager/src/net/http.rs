@@ -133,6 +133,89 @@ impl HttpClient {
         Ok(body)
     }
 
+    /// Where `url` sends a request, without following it: the `Location` of
+    /// a redirect, `url` itself when it answers, `None` when it is not found
+    /// (404). Asks with `HEAD`, so nothing is downloaded.
+    pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(DEFAULT_CONNECT_TIMEOUT)
+            .timeout_read(DEFAULT_READ_TIMEOUT)
+            .redirects(0)
+            .build();
+        match agent.head(url).set("User-Agent", &self.user_agent).call() {
+            Ok(response) if (300..400).contains(&response.status()) => response
+                .header("Location")
+                .map(|to| Some(to.to_string()))
+                .ok_or_else(|| format!("'{url}' redirects without a Location")),
+            Ok(_) => Ok(Some(url.to_string())),
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(e) => Err(format!("HTTP request to '{url}' failed: {e}")),
+        }
+    }
+
+    /// Downloads `url` into the file `target`, refusing more than `max_bytes`
+    /// (announced or read). Reports progress to `callback` and stops when it
+    /// says so; a stopped or failed download leaves no file.
+    pub fn download_to_file<C: DownloadProgressCallback>(
+        &self,
+        url: &str,
+        target: &Path,
+        max_bytes: u64,
+        mut callback: C,
+    ) -> Result<u64, String> {
+        let response = self
+            .agent
+            .get(url)
+            .set("User-Agent", &self.user_agent)
+            .call()
+            .map_err(|e| format!("HTTP request to '{url}' failed: {e}"))?;
+        if response.status() != 200 {
+            return Err(format!(
+                "HTTP request to '{url}' returned status {}",
+                response.status()
+            ));
+        }
+        let total = response
+            .header("Content-Length")
+            .and_then(|h| h.parse::<u64>().ok());
+        if total.is_some_and(|len| len > max_bytes) {
+            return Err(format!(
+                "'{url}' is {} bytes, more than the {max_bytes} allowed",
+                total.unwrap_or(0)
+            ));
+        }
+        let mut reader = response.into_reader();
+        let mut file = File::create(target)
+            .map_err(|e| format!("cannot create '{}': {e}", target.display()))?;
+        let mut buffer = vec![0u8; DEFAULT_STREAM_CHUNK_SIZE];
+        let mut done: u64 = 0;
+        let result = loop {
+            if callback.is_cancelled() {
+                break Err("cancelled".to_string());
+            }
+            let n = match reader.read(&mut buffer) {
+                Ok(0) => break Ok(done),
+                Ok(n) => n,
+                Err(e) => break Err(format!("cannot read '{url}': {e}")),
+            };
+            done += n as u64;
+            if done > max_bytes {
+                break Err(format!(
+                    "'{url}' is more than the {max_bytes} bytes allowed"
+                ));
+            }
+            if let Err(e) = file.write_all(&buffer[..n]) {
+                break Err(format!("cannot write '{}': {e}", target.display()));
+            }
+            callback.on_progress(done, total);
+        };
+        drop(file);
+        if result.is_err() {
+            let _ = fs::remove_file(target);
+        }
+        result
+    }
+
     /// Downloads a remote file to `target_path` while streaming SHA-256 verification and progress updates.
     ///
     /// If `expected_sha256` does not match or size exceeds `max_bytes`, the file is removed and an error returned.

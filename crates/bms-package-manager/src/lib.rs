@@ -9,6 +9,7 @@ pub mod chart_base;
 pub mod collection;
 pub mod error;
 pub mod export;
+pub mod fetch;
 pub mod file_dialog;
 pub mod flac;
 pub mod grouping;

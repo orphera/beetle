@@ -215,11 +215,14 @@ fn snapshot_screens() {
             title: "Qualia [Quantia]".into(),
             folder: "songs/Satellite/1475".into(),
             links: vec![
-                (
-                    "body",
-                    "https://web.archive.org/web/20161001063700/https://dl.dropboxusercontent.com/u/93651732/bms/junk_qualia.zip".into(),
-                ),
-                ("diff", "https://bms.hexlataia.xyz/mirror/gnqg-upload/02646.zip".into()),
+                bms_package_manager::fetch::FetchLink {
+                    kind: bms_package_manager::fetch::LinkKind::IrBody,
+                    url: "https://web.archive.org/web/20161001063700/https://dl.dropboxusercontent.com/u/93651732/bms/junk_qualia.zip".into(),
+                },
+                bms_package_manager::fetch::FetchLink {
+                    kind: bms_package_manager::fetch::LinkKind::IrDiff,
+                    url: "https://bms.hexlataia.xyz/mirror/gnqg-upload/02646.zip".into(),
+                },
             ],
             others: 1,
         }),
