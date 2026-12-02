@@ -36,6 +36,7 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+sevenz-rust2 = { version = "0.27", default-features = false }
 # Pure-Rust TTF/OTF rasterizer, no GPU/shader dependency. Explicit, scoped
 # exception to the "no font libraries" policy in AGENTS.md: renders a small
 # set of embedded subset fonts (Latin + joyo-kanji Japanese + common-use

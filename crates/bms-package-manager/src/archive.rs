@@ -65,8 +65,8 @@ pub fn extract_zip_archive_with_cancel<P: AsRef<Path>, Q: AsRef<Path>>(
     Ok(written)
 }
 
-/// Extracts a zip with the built-in reader, and a RAR or 7z with an installed
-/// 7-Zip (see ADR-027). Returns the number of regular files written.
+/// Extracts a zip or a 7z with the built-in readers, and a RAR with an
+/// installed 7-Zip (see ADR-027). Returns the number of regular files written.
 pub fn extract_archive<P: AsRef<Path>, Q: AsRef<Path>>(
     archive: P,
     dest_dir: Q,
@@ -75,7 +75,7 @@ pub fn extract_archive<P: AsRef<Path>, Q: AsRef<Path>>(
 }
 
 /// `extract_archive` that stops with `Cancelled` once `cancel` is set: between
-/// zip entries, or by ending the 7-Zip process.
+/// zip or 7z entries, or by ending the 7-Zip process.
 pub fn extract_archive_with_cancel<P: AsRef<Path>, Q: AsRef<Path>>(
     archive: P,
     dest_dir: Q,
@@ -90,7 +90,8 @@ pub fn extract_archive_with_cancel<P: AsRef<Path>, Q: AsRef<Path>>(
         .unwrap_or_default();
     match ext.as_str() {
         "zip" => extract_zip_archive_with_cancel(archive, dest_dir, cancel),
-        "rar" | "7z" => {
+        "7z" => extract_seven_zip_archive(archive, dest_dir, cancel),
+        "rar" => {
             let seven_zip = find_seven_zip().ok_or_else(|| {
                 PackageManagerError::InvalidPackage(format!(
                     "'{}' needs 7-Zip. Install it, or extract the archive yourself and pass the folder.",
@@ -104,6 +105,60 @@ pub fn extract_archive_with_cancel<P: AsRef<Path>, Q: AsRef<Path>>(
             archive.display()
         ))),
     }
+}
+
+/// Extracts every entry of the 7z archive at `archive` under `dest_dir`
+/// (LZMA, LZMA2, BCJ and Delta; what BMS archives use, for example the ones
+/// Ginger Rush serves, N1a). Entries whose names would escape `dest_dir` are
+/// skipped. Returns the number of regular files written.
+pub fn extract_seven_zip_archive(
+    archive: &Path,
+    dest_dir: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<usize, PackageManagerError> {
+    let invalid = |e: sevenz_rust2::Error| {
+        PackageManagerError::InvalidPackage(format!("'{}': {e}", archive.display()))
+    };
+    let mut reader = sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::empty())
+        .map_err(invalid)?;
+    fs::create_dir_all(dest_dir)?;
+    let mut written = 0;
+    let mut failed: Option<PackageManagerError> = None;
+    let walked = reader.for_each_entries(|entry, data| {
+        if cancelled(cancel) {
+            failed = Some(PackageManagerError::Cancelled);
+            return Ok(false);
+        }
+        let Some(relative) = safe_relative_path(entry.name()) else {
+            return Ok(true);
+        };
+        let out_path = dest_dir.join(relative);
+        let result = (|| -> io::Result<()> {
+            if entry.is_directory() {
+                return fs::create_dir_all(&out_path);
+            }
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            io::copy(data, &mut File::create(&out_path)?)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                written += usize::from(!entry.is_directory());
+                Ok(true)
+            }
+            Err(e) => {
+                failed = Some(e.into());
+                Ok(false)
+            }
+        }
+    });
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    walked.map_err(invalid)?;
+    Ok(written)
 }
 
 /// The 7-Zip command line tool, found on `PATH` or in the default install folders.
@@ -383,7 +438,33 @@ mod archive_dispatch_tests {
     }
 
     #[test]
-    fn a_seven_zip_archive_is_extracted_when_seven_zip_is_installed() {
+    fn a_seven_zip_archive_is_extracted_without_seven_zip() {
+        // `song/main.bms` and `song/이름.txt`, LZMA2, made by 7-Zip.
+        let root = scratch("builtin7z");
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("song.7z");
+        fs::write(&archive, include_bytes!("../tests/data/song.7z")).unwrap();
+        let written = extract_archive(&archive, root.join("out")).unwrap();
+        assert_eq!(written, 2);
+        assert_eq!(
+            fs::read(root.join("out/song/main.bms")).unwrap(),
+            b"#TITLE Song
+"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("out/song/이름.txt")).unwrap(),
+            "한국어 日本語"
+        );
+        let stop = AtomicBool::new(true);
+        assert!(matches!(
+            extract_archive_with_cancel(&archive, root.join("stopped"), Some(&stop)),
+            Err(PackageManagerError::Cancelled)
+        ));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_seven_zip_archive_is_extracted_made_by_seven_zip() {
         let Some(seven_zip) = find_seven_zip() else {
             return; // 7-Zip is optional; nothing to check on a machine without it.
         };

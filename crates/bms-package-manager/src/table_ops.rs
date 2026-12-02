@@ -103,7 +103,7 @@ pub fn fetch_pack(
     table_fetch::keep_pack(&archive, entry, scratch, pack_dir)
 }
 
-/// Unpacks a body archive (zip, or rar and 7z through 7-Zip) into `scratch` and
+/// Unpacks a body archive (zip and 7z built in, rar through 7-Zip) into `scratch` and
 /// returns the folder that holds the charts: the single folder the archive
 /// unpacks to, or the scratch folder itself.
 pub fn unpack_body(body_file: &Path, scratch: &Path) -> Result<PathBuf, String> {

@@ -284,6 +284,11 @@
   - 대안: 7-Zip이 없을 때의 안내를 다듬는다(내려받기 링크, zip은 7-Zip 없이 계속 됨). `.7z` 곡이 실제로 자주 보이면 순수 Rust 7z 크레이트(`sevenz-rust` 등)를 §3 검토와 크기 측정 뒤에 고려한다. RAR는 C++ unRAR(`unrar` 크레이트)뿐이라 이 ADR의 판단대로 쓰지 않는다.
   - 다시 시도하려면 먼저 별도 브랜치에서 Windows 빌드 구성과 실행 파일 크기 증가를 측정하고 그 수치로 정한다.
   - 참고: zip은 이제 풀지 않고 안에서 바로 읽어 묶는다(`song_tree.rs`). rar·7z만 임시 폴더에 푼다.
+- **갱신 (2026-12-02): 7z는 내장 코드로 푼다(N1a).** Ginger Rush(`direct/<md5>`)가 주는 파일이 모두 7z라
+  위 재검토의 조건("`.7z` 곡이 자주 보이면")에 해당한다. 순수 Rust `sevenz-rust2`(기본 기능 끔: LZMA·LZMA2·BCJ·Delta,
+  의존성 `lzma-rust2`·`crc32fast`)를 쓴다. 실행 파일 증가는 `beetle-app` 약 135KB, `bpm` 약 136KB.
+  650MB짜리 BMS 7z(LZMA2+Delta, 파일 40,329개)를 7-Zip과 똑같이 풀었다(해시 전부 일치, 108초 대 7-Zip 37초).
+  RAR는 지금처럼 7-Zip에 맡긴다.
 
 ---
 

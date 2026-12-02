@@ -14,6 +14,7 @@ beetle-audio = { workspace = true }
 beetle-render = { workspace = true }
 bms-package = { workspace = true }
 zip = { workspace = true }
+sevenz-rust2 = { workspace = true }
 hound = { workspace = true }
 claxon = { workspace = true }
 flacenc = { workspace = true }
