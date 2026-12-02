@@ -234,7 +234,7 @@ fn row_song(entry: &crate::folders::ListEntry) -> Option<usize> {
         ListEntry::Group {
             charts, selected, ..
         } => charts.get(*selected).copied(),
-        ListEntry::Folder { .. } | ListEntry::Course { .. } => None,
+        ListEntry::Folder { .. } | ListEntry::Course { .. } | ListEntry::Missing { .. } => None,
     }
 }
 

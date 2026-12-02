@@ -9,7 +9,8 @@
 //!   that screen.
 //! - `BEETLE_CAPTURE_EXIT=1`: quit right after capturing.
 //! - `BEETLE_CAPTURE_ROW=<index>`: with the Settings screen, start on that row;
-//!   with the play options modal, highlight that row.
+//!   with the play options modal, highlight that row; in song select, start
+//!   with the cursor on that list row.
 //! - `BEETLE_AUTOPLAY=1`: start with auto play enabled.
 //! - `BEETLE_CAPTURE_MODAL=options|exit`: start with that song select modal open.
 //!   `folders` with the Settings screen opens the Song Folders list.

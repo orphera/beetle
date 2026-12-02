@@ -47,6 +47,14 @@ pub enum SelectRow<'a> {
     },
     /// A course of a difficulty table.
     Course(&'a CourseView),
+    /// A difficulty table entry the library lacks (없는 곡 포함, N2): its
+    /// title and artist, and the table's symbol and the entry's level.
+    Missing {
+        title: &'a str,
+        artist: &'a str,
+        symbol: &'a str,
+        level: &'a str,
+    },
 }
 
 /// What the list and the detail panel show of a course.
@@ -88,7 +96,7 @@ fn row_charts(row: &SelectRow) -> usize {
         SelectRow::Song(_) => 1,
         SelectRow::Group { charts, .. } => charts.len(),
         SelectRow::Folder { count, .. } => *count,
-        SelectRow::Course(_) => 0,
+        SelectRow::Course(_) | SelectRow::Missing { .. } => 0,
     }
 }
 
@@ -287,6 +295,15 @@ pub fn draw_song_select(ui: &mut Ui, f: &SelectFrame) {
             (Some(&SelectRow::Course(course)), _) => course_panel(
                 c, t, &sk, course, &ui.words, f.selected, detail, detail_s, &mut hs,
             ),
+            (
+                Some(&SelectRow::Missing {
+                    title,
+                    artist,
+                    symbol,
+                    level,
+                }),
+                _,
+            ) => missing_panel(c, t, &sk, title, artist, symbol, level, detail, detail_s),
             _ => {}
         }
         c.set_opacity(1.0);
@@ -989,6 +1006,17 @@ fn song_list(
                     s,
                 );
             }
+            SelectRow::Missing {
+                title,
+                artist,
+                symbol,
+                level,
+            } => {
+                if whole {
+                    hs.add(view, HitId::ListRow(slot));
+                }
+                missing_row(c, t, sk, title, artist, symbol, level, row, on, hot, s);
+            }
             SelectRow::Group {
                 title,
                 charts,
@@ -1052,7 +1080,7 @@ fn row_song_index(row: &SelectRow) -> Option<usize> {
         SelectRow::Group {
             charts, selected, ..
         } => charts.get(selected).copied(),
-        SelectRow::Folder { .. } | SelectRow::Course(_) => None,
+        SelectRow::Folder { .. } | SelectRow::Course(_) | SelectRow::Missing { .. } => None,
     }
 }
 
@@ -1671,6 +1699,97 @@ fn folder_row(
             chevron,
         ),
         if on { theme::CYAN } else { theme::MUTED },
+    );
+}
+
+/// A difficulty table entry the library lacks: a quiet row with its title,
+/// artist and table level, and a 없음 tag where a song's record would be.
+#[allow(clippy::too_many_arguments)]
+fn missing_row(
+    c: &mut Canvas,
+    t: &mut TextEngine,
+    sk: &Skin,
+    title: &str,
+    artist: &str,
+    symbol: &str,
+    level: &str,
+    row: Rect,
+    on: bool,
+    hot: bool,
+    s: f32,
+) {
+    row_background(c, sk, row, on, hot, s);
+    c.nine(
+        &sk.panel_sm,
+        Rect::new(row.x + 6.0 * s, row.y + 10.0 * s, 4.0 * s, row.h - 20.0 * s),
+        theme::LINE,
+    );
+    let tag = strings::MISSING_TAG();
+    let tag_st = caption(12.0, s).color(theme::MUTED);
+    let tag_w = t.measure(c, tag, &tag_st);
+    let tx = row.x + 24.0 * s;
+    let text_w = row.right() - tx - tag_w - 32.0 * s;
+    let title_st = TextStyle::new(16.0 * s).bold().color(if on {
+        theme::TEXT.with_alpha(200)
+    } else {
+        theme::MUTED
+    });
+    let shown = t.fit(c, title, text_w.max(0.0), &title_st).into_owned();
+    t.draw(c, &shown, tx, row.y + 24.0 * s, &title_st);
+    let chip = format!("{symbol}{level}");
+    let chip_w = level_chip(c, t, &chip, tx, row.y + 42.0 * s, s);
+    let artist_st = caption(12.0, s).color(theme::MUTED2);
+    let artist_x = tx + chip_w + 8.0 * s;
+    let artist = t
+        .fit(c, artist, (text_w - chip_w - 8.0 * s).max(0.0), &artist_st)
+        .into_owned();
+    t.draw(c, &artist, artist_x, row.y + 42.0 * s, &artist_st);
+    t.draw(
+        c,
+        tag,
+        row.right() - tag_w - 16.0 * s,
+        row.y + row.h / 2.0 + 5.0 * s,
+        &tag_st,
+    );
+}
+
+/// The detail panel of a table entry the library lacks: what it is, and that
+/// it is not in the library.
+#[allow(clippy::too_many_arguments)]
+fn missing_panel(
+    c: &mut Canvas,
+    t: &mut TextEngine,
+    sk: &Skin,
+    title: &str,
+    artist: &str,
+    symbol: &str,
+    level: &str,
+    panel: Rect,
+    s: f32,
+) {
+    c.halo(&sk.shadow, panel, theme::WHITE.with_alpha(160));
+    c.nine(&sk.panel_lg, panel, theme::SURF1.with_alpha(235));
+    let inner = panel.inset(24.0 * s);
+    let name_st = TextStyle::new(30.0 * s).bold().color(theme::TEXT);
+    let name = t.fit(c, title, inner.w, &name_st).into_owned();
+    t.draw(c, &name, inner.x, inner.y + 40.0 * s, &name_st);
+    let artist_st = TextStyle::new(16.0 * s).color(theme::MUTED);
+    let artist = t.fit(c, artist, inner.w, &artist_st).into_owned();
+    t.draw(c, &artist, inner.x, inner.y + 70.0 * s, &artist_st);
+    level_chip(
+        c,
+        t,
+        &format!("{symbol}{level}"),
+        inner.x,
+        inner.y + 100.0 * s,
+        s,
+    );
+    t.draw_in(
+        c,
+        strings::MISSING_HINT(),
+        Rect::new(inner.x, inner.y + 124.0 * s, inner.w, 20.0 * s),
+        Align::Left,
+        &TextStyle::new(13.0 * s).color(theme::MUTED),
     );
 }
 
@@ -2793,16 +2912,20 @@ fn footer(
     // Only the keys a player needs here; the rest are in the help overlay (?).
     // ENTER opens a folder row and plays a song row; BKSP goes up when not at the root.
     let on_folder = matches!(f.rows.get(f.selected), Some(SelectRow::Folder { .. }));
+    // A table entry the library lacks has nothing to open or play.
+    let on_missing = matches!(f.rows.get(f.selected), Some(SelectRow::Missing { .. }));
     let mut hints: Vec<widgets::Hint> = vec![("↑↓", strings::FOOTER_MOVE(), None)];
-    hints.push((
-        "ENTER",
-        if on_folder {
-            strings::FOOTER_OPEN()
-        } else {
-            strings::FOOTER_PLAY()
-        },
-        Some(HitId::Play),
-    ));
+    if !on_missing {
+        hints.push((
+            "ENTER",
+            if on_folder {
+                strings::FOOTER_OPEN()
+            } else {
+                strings::FOOTER_PLAY()
+            },
+            Some(HitId::Play),
+        ));
+    }
     if f.crumbs.len() > 1 {
         hints.push(("BKSP", strings::BACK(), Some(HitId::FolderUp)));
     }
@@ -2841,6 +2964,8 @@ pub enum FilterItem {
     LevelMax,
     Unplayed,
     Uncleared,
+    /// 없는 곡 포함: difficulty table entries the library lacks show too.
+    Missing,
     /// 초기화, listed only while a filter is on.
     Reset,
 }
@@ -2853,6 +2978,7 @@ pub fn filter_items(modes: usize, active: bool) -> Vec<FilterItem> {
         FilterItem::LevelMax,
         FilterItem::Unplayed,
         FilterItem::Uncleared,
+        FilterItem::Missing,
     ]);
     if active {
         items.push(FilterItem::Reset);
@@ -2868,6 +2994,8 @@ pub struct FilterBar<'a> {
     pub level_min: Option<u32>,
     pub level_max: Option<u32>,
     pub unplayed: bool,
+    /// 없는 곡 포함 (N2).
+    pub missing: bool,
     pub uncleared: bool,
     /// Whether any filter is on (the row then lists 초기화).
     pub active: bool,
@@ -3076,6 +3204,7 @@ fn filter_row(
     for (label, on) in [
         (strings::FILTER_UNPLAYED(), fb.unplayed),
         (strings::FILTER_UNCLEARED(), fb.uncleared),
+        (strings::FILTER_MISSING(), fb.missing),
     ] {
         let r = Rect::new(x, bar.y, chip_width(c, t, label, s), bar.h);
         hs.add(r, HitId::FilterItem(item));

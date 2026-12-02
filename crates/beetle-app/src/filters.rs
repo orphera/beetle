@@ -18,6 +18,9 @@ pub struct Filter {
     pub only_unplayed: bool,
     /// Only songs whose best play is not a clear (no record, or a failed one).
     pub only_uncleared: bool,
+    /// Difficulty table folders also list the entries the library lacks
+    /// (N2). Adds rows; does not take part in `matches`.
+    pub include_missing: bool,
 }
 
 impl Filter {
@@ -28,6 +31,7 @@ impl Filter {
             || self.level_max.is_some()
             || self.only_unplayed
             || self.only_uncleared
+            || self.include_missing
     }
 
     /// Shows every song again.

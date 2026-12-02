@@ -565,6 +565,18 @@ table! {
         ko "최대",
         en "Max",
         ja "最大";
+    pub FILTER_MISSING =
+        ko "없는 곡 포함",
+        en "Include missing",
+        ja "未所持も表示";
+    pub MISSING_TAG =
+        ko "없음",
+        en "Missing",
+        ja "未所持";
+    pub MISSING_HINT =
+        ko "난이도표에 있지만 가지고 있지 않은 곡이에요.",
+        en "In the difficulty table, but not in your library.",
+        ja "難易度表にありますが、まだ持っていない曲です。";
     pub FILTER_UNPLAYED =
         ko "미플레이만",
         en "Unplayed only",

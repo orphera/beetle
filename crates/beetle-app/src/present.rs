@@ -617,6 +617,7 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
         level_max: state.filter.level_max,
         unplayed: state.filter.only_unplayed,
         uncleared: state.filter.only_uncleared,
+        missing: state.filter.include_missing,
         active: state.filter.is_active(),
         focus: state.filter_focus,
     };
@@ -649,6 +650,16 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
                 },
             },
             crate::folders::ListEntry::Song(i) => beetle_render::SelectRow::Song(*i),
+            crate::folders::ListEntry::Missing { table, entry } => {
+                let t = &state.tables.tables()[*table];
+                let e = &t.entries[*entry];
+                beetle_render::SelectRow::Missing {
+                    title: &e.title,
+                    artist: &e.artist,
+                    symbol: &t.symbol,
+                    level: &e.level,
+                }
+            }
             crate::folders::ListEntry::Folder {
                 label,
                 count,

@@ -478,6 +478,7 @@ impl AppConfig {
                     config.filter.level_max = val.parse::<u32>().ok().filter(|&v| v > 0);
                 }
                 "filter_unplayed" => config.filter.only_unplayed = val == "1",
+                "filter_missing" => config.filter.include_missing = val == "1",
                 "filter_uncleared" => config.filter.only_uncleared = val == "1",
                 "chart_choice" => {
                     if let Some((key, id)) = val.split_once(':') {
@@ -699,12 +700,14 @@ filter_level_min={}
 filter_level_max={}
 filter_unplayed={}
 filter_uncleared={}
+filter_missing={}
 ",
             modes.join(","),
             self.filter.level_min.unwrap_or(0),
             self.filter.level_max.unwrap_or(0),
             u8::from(self.filter.only_unplayed),
             u8::from(self.filter.only_uncleared),
+            u8::from(self.filter.include_missing),
         ));
         if let Some(axis) = self.turntable_axis {
             out.push_str(&format!("turntable_axis={axis}\n"));
@@ -768,6 +771,7 @@ mod tests {
                 level_max: None,
                 only_unplayed: true,
                 only_uncleared: false,
+                include_missing: true,
             },
             key_layouts: [
                 Some((KeyPreset::Custom, "Scratch:KeyA,Key1:KeyZ".to_string())),

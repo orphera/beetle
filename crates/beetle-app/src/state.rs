@@ -714,6 +714,9 @@ impl AppState {
                     }
                     self.recompute_entries();
                 }
+                if let Some(row) = crate::devtools::start_settings_row() {
+                    self.selected_entry = row.min(self.entries.len().saturating_sub(1));
+                }
                 if let Some(delete) = crate::devtools::song_menu_requested() {
                     crate::song_menu::dev_open(self, delete);
                 }
@@ -852,7 +855,7 @@ impl AppState {
         for (p, song) in pass.iter_mut().zip(&self.songs) {
             *p &= folders::is_disc_song(song) == want_disc;
         }
-        self.folder_tree = folders::build_tree(
+        self.folder_tree = folders::build_tree_with_missing(
             &self.songs,
             &self.score_store,
             &self.tables,
@@ -860,6 +863,7 @@ impl AppState {
             &pass,
             self.play_style,
             self.content_source,
+            self.filter.include_missing,
         );
         self.folder_path = folders::normalize(&self.folder_tree, &self.folder_path);
         let keys = folders::group_keys(&self.songs, &self.song_groups);

@@ -113,6 +113,10 @@ pub struct Folder {
     pub body: Body,
     /// Songs under this folder per clear lamp, in `LAMP_ORDER` order (filled by `build_tree`).
     pub lamps: [usize; LAMP_COUNT],
+    /// Difficulty table entries the library lacks, as (table, entry), listed
+    /// after the songs (a table's level folders and 전곡, only with 없는 곡
+    /// 포함 on; N2). Not counted in `count`.
+    pub missing: Vec<(usize, usize)>,
 }
 
 /// One row of the visible list. Song rows hold an index into the library.
@@ -140,6 +144,12 @@ pub enum ListEntry {
         labels: Vec<String>,
     },
     Song(usize),
+    /// A difficulty table entry the library lacks (없는 곡 포함): the table and
+    /// the entry, indices into the installed tables.
+    Missing {
+        table: usize,
+        entry: usize,
+    },
     /// A course of a difficulty table: an index into the installed tables,
     /// and the courses of that table's `courses` the row stands for. More
     /// than one when they are the variants of one course (a disc EXPERT
@@ -160,7 +170,7 @@ impl ListEntry {
             ListEntry::Group {
                 charts, selected, ..
             } => charts.get(*selected).copied(),
-            ListEntry::Folder { .. } | ListEntry::Course { .. } => None,
+            ListEntry::Folder { .. } | ListEntry::Course { .. } | ListEntry::Missing { .. } => None,
         }
     }
 
@@ -262,6 +272,28 @@ fn leaf(id: String, label: String, songs: Vec<usize>) -> Option<Folder> {
         count: songs.len(),
         body: Body::Leaf(songs),
         lamps: [0; LAMP_COUNT],
+        missing: Vec::new(),
+    })
+}
+
+/// A song folder that also lists table entries the library lacks; kept when
+/// it has either.
+fn with_missing(
+    id: String,
+    label: String,
+    songs: Vec<usize>,
+    missing: Vec<(usize, usize)>,
+) -> Option<Folder> {
+    if songs.is_empty() && missing.is_empty() {
+        return None;
+    }
+    Some(Folder {
+        id,
+        label,
+        count: songs.len(),
+        body: Body::Leaf(songs),
+        lamps: [0; LAMP_COUNT],
+        missing,
     })
 }
 
@@ -281,6 +313,7 @@ fn branch(id: &str, label: &str, children: Vec<Folder>) -> Option<Folder> {
         count: songs.len(),
         body: Body::Branch(children),
         lamps: [0; LAMP_COUNT],
+        missing: Vec::new(),
     })
 }
 
@@ -362,6 +395,7 @@ fn is_disc_table(table: &DifficultyTable) -> bool {
 ///
 /// `pass[i]` says whether song `i` passes the filter (see `filters.rs`). Only
 /// passing songs are listed, so the counts are the counts of the filtered list.
+#[cfg(test)]
 pub fn build_tree(
     songs: &[SongMetadata],
     score_store: &ScoreStore,
@@ -370,6 +404,33 @@ pub fn build_tree(
     pass: &[bool],
     style: PlayStyle,
     source: ContentSource,
+) -> Vec<Folder> {
+    build_tree_with_missing(
+        songs,
+        score_store,
+        tables,
+        ln_option,
+        pass,
+        style,
+        source,
+        false,
+    )
+}
+
+/// `build_tree`, and with `include_missing` (없는 곡 포함, N2) each
+/// difficulty table's level folders and 전곡 also list the table's entries
+/// the library lacks (`Folder::missing`); a level with no song but a missing
+/// entry is kept then.
+#[allow(clippy::too_many_arguments)]
+pub fn build_tree_with_missing(
+    songs: &[SongMetadata],
+    score_store: &ScoreStore,
+    tables: &TableIndex,
+    ln_option: LnOption,
+    pass: &[bool],
+    style: PlayStyle,
+    source: ContentSource,
+    include_missing: bool,
 ) -> Vec<Folder> {
     let want_disc = source == ContentSource::Disc;
     if style == PlayStyle::Course {
@@ -387,6 +448,7 @@ pub fn build_tree(
                     rows: course_rows(&t.courses),
                 },
                 lamps: [0; LAMP_COUNT],
+                missing: Vec::new(),
             })
             .collect();
     }
@@ -484,16 +546,37 @@ pub fn build_tree(
                 .map_or("", |e| e.level.as_str());
             order.iter().position(|&l| l == level)
         });
-        let mut levels: Vec<Folder> = leaf(
+        let mut missing_by_level: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        let mut all_missing = Vec::new();
+        if include_missing {
+            let mut absent = tables.missing_entries(ti);
+            absent.sort_by_key(|&e| {
+                let level = table.entries[e].level.as_str();
+                order.iter().position(|&l| l == level)
+            });
+            for e in absent {
+                missing_by_level
+                    .entry(table.entries[e].level.as_str())
+                    .or_default()
+                    .push((ti, e));
+                all_missing.push((ti, e));
+            }
+        }
+        let mut levels: Vec<Folder> = with_missing(
             TABLE_ALL_ID.into(),
             strings::FOLDER_TABLE_ALL().into(),
             all_of_table,
+            all_missing,
         )
         .into_iter()
         .collect();
         levels.extend(order.iter().copied().filter_map(|level| {
-            let idx = by_level.remove(level)?;
-            leaf(id_piece(level), format!("{}{}", table.symbol, level), idx)
+            with_missing(
+                id_piece(level),
+                format!("{}{}", table.symbol, level),
+                by_level.remove(level).unwrap_or_default(),
+                missing_by_level.remove(level).unwrap_or_default(),
+            )
         }));
         // Two tables with the same name get distinct ids (the second one by its position).
         let mut id = id_piece(&table.name);
@@ -987,7 +1070,7 @@ pub fn row_showing(entries: &[ListEntry], songs: &[SongMetadata], id: ChartId) -
         ListEntry::Group { charts, .. } => charts
             .iter()
             .any(|&c| songs.get(c).is_some_and(|s| s.id == id)),
-        ListEntry::Folder { .. } | ListEntry::Course { .. } => false,
+        ListEntry::Folder { .. } | ListEntry::Course { .. } | ListEntry::Missing { .. } => false,
     })
 }
 
@@ -1063,9 +1146,17 @@ pub fn entries_for(
     }
     match children(tree, path) {
         Some(folders) => folders.iter().map(folder_entry).collect(),
-        None => match node(tree, path).map(|f| &f.body) {
-            Some(Body::Leaf(idx)) => rows(idx),
-            Some(Body::Courses { table, rows }) => rows
+        None => match node(tree, path).map(|f| (&f.body, &f.missing)) {
+            Some((Body::Leaf(idx), missing)) => {
+                let mut out = rows(idx);
+                out.extend(
+                    missing
+                        .iter()
+                        .map(|&(table, entry)| ListEntry::Missing { table, entry }),
+                );
+                out
+            }
+            Some((Body::Courses { table, rows }, _)) => rows
                 .iter()
                 .map(|courses| ListEntry::Course {
                     table: *table,
@@ -1309,6 +1400,7 @@ mod tests {
             count: songs.len(),
             body: Body::Leaf(songs),
             lamps: [0; LAMP_COUNT],
+            missing: Vec::new(),
         };
         let mut tree = Folder {
             id: "root".into(),
@@ -1316,6 +1408,7 @@ mod tests {
             count: 4,
             body: Body::Branch(vec![leaf("a", vec![0, 1]), leaf("b", vec![2, 3])]),
             lamps: [0; LAMP_COUNT],
+            missing: Vec::new(),
         };
         fill_lamps(&mut tree, &lamp);
         assert_eq!(tree.lamps, [2, 0, 0, 0, 0, 1, 1]);
@@ -1332,6 +1425,7 @@ mod tests {
             count: 3,
             body: Body::Branch(vec![leaf("a", vec![0, 1]), leaf("b", vec![1, 2])]),
             lamps: [0; LAMP_COUNT],
+            missing: Vec::new(),
         };
         fill_lamps(&mut shared, &lamp);
         assert_eq!(shared.lamps, [2, 0, 0, 0, 0, 0, 1]);
@@ -1449,6 +1543,55 @@ mod tests {
         tables.match_songs(songs.iter().map(|s| (s.id, s.md5)));
         let tree = tree_of(&songs, &tables);
         assert!(!ids(&tree).contains(&"table"));
+    }
+
+    #[test]
+    fn missing_entries_show_after_the_songs_only_when_asked() {
+        let songs = library();
+        // Entry 0 is owned (song 1), entry 1 (chart 900) is not.
+        let t = table("T", "t", &["1", "2"], &[(1, "1"), (900, "2")]);
+        let mut tables = TableIndex::new(vec![t]);
+        tables.match_songs(songs.iter().map(|s| (s.id, s.md5)));
+        let tree_with = |missing: bool| {
+            build_tree_with_missing(
+                &songs,
+                &ScoreStore::new(),
+                &tables,
+                LnOption::Cn,
+                &pass_all(&songs),
+                PlayStyle::Free,
+                ContentSource::Library,
+                missing,
+            )
+        };
+        let rows_at = |tree: &[Folder], level: &str| {
+            entries_for(
+                tree,
+                &FolderPath::top("table").child("T").child(level),
+                &songs,
+                &keys(&songs),
+                "",
+                &ChartChoices::new(),
+                &pass_all(&songs),
+            )
+        };
+        let off = tree_with(false);
+        assert!(node(&off, &FolderPath::top("table").child("T").child("2")).is_none());
+        assert!(!rows_at(&off, TABLE_ALL_ID)
+            .iter()
+            .any(|r| matches!(r, ListEntry::Missing { .. })));
+
+        let on = tree_with(true);
+        let missing = ListEntry::Missing { table: 0, entry: 1 };
+        // A level with only a missing entry is kept, and counts no songs.
+        let two = node(&on, &FolderPath::top("table").child("T").child("2")).unwrap();
+        assert_eq!(two.count, 0);
+        assert_eq!(rows_at(&on, "2"), [missing.clone()]);
+        // 전곡: the songs first, then the missing entries.
+        let all = rows_at(&on, TABLE_ALL_ID);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].song(), Some(0));
+        assert_eq!(all[1], missing);
     }
 
     #[test]

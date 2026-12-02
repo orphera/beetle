@@ -607,6 +607,7 @@ pub fn activate_filter(state: &mut AppState, index: usize) {
         FilterItem::LevelMax => state.filter.step_level(&state.level_steps, true, true),
         FilterItem::Unplayed => state.filter.only_unplayed = !state.filter.only_unplayed,
         FilterItem::Uncleared => state.filter.only_uncleared = !state.filter.only_uncleared,
+        FilterItem::Missing => state.filter.include_missing = !state.filter.include_missing,
         FilterItem::Reset => state.filter.clear(),
     }
     apply_filter(state);

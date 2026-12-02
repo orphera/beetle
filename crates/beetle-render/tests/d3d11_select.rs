@@ -748,6 +748,7 @@ fn song_select_filter_and_sort_views() {
             level_max: None,
             unplayed: true,
             uncleared: false,
+            missing: false,
             active: true,
             focus,
         };
@@ -798,6 +799,7 @@ fn song_select_filter_and_sort_views() {
         level_max: Some(1),
         unplayed: false,
         uncleared: true,
+        missing: true,
         active: true,
         focus: None,
     };
