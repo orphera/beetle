@@ -1,0 +1,6 @@
+[package]
+name = "source-api"
+version = "0.1.0"
+edition = "2021"
+description = "What the player sees of a song source reader plugin (game discs, other games' data): charts, sounds and pictures as plain data"
+

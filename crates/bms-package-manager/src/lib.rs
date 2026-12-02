@@ -42,8 +42,8 @@ pub use error::PackageManagerError;
 pub use export::{export_package_to_folder, export_package_to_folder_with_progress, ExportStats};
 pub use flac::encode_wav_to_flac;
 pub use library::{
-    absolute_dir, as_drive_letter, library_entry, library_file, load_library, optical_drives,
-    save_library,
+    absolute_dir, as_drive_letter, is_source_entry, library_entry, library_file, load_library,
+    optical_drives, save_library,
 };
 pub use manager::{InstalledPackage, PackageManager};
 pub use net::{

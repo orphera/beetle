@@ -1,63 +1,81 @@
-//! What the player sees of a console (CS) game disc reader: a disc gives its
-//! charts (each as the BMS text that names it), its songs' word pictures and
-//! its course tables; a chart gives its notes, its sounds as PCM and its
-//! pictures. Everything here is plain data, so the reader can live apart
-//! from the player (a plugin): the player knows nothing of a disc's formats.
+//! What the player sees of a song source it does not read itself (a reader
+//! plugin: a game disc, another game's data): a source gives its charts
+//! (each as the BMS text that names it), its songs' word pictures and its
+//! course tables; a chart gives its notes, its sounds as PCM and its
+//! pictures. Everything here is plain data, so a reader can live apart from
+//! the player (`plugin`): the player knows nothing of the formats.
 //!
-//! A chart is named by its disc (an image path or a drive, `E:`) and a key
-//! the reader gives it (`000/sp_another`, `gfdm/120/dm2`).
+//! A source is named by a library entry that is not a BMS folder (a file,
+//! or a drive `E:`), which a reader claims (`SourceReader::claims`); a chart
+//! by its source and a key the reader gives it (`000/sp_another`).
 
-pub mod drive;
-pub mod gfdm;
 pub mod plugin;
 pub mod wire;
 
 use std::collections::HashMap;
 
-pub use drive::{as_drive_letter, is_disc_target, optical_drives};
-
-/// Why a disc or a chart could not be opened.
+/// Why a source or a chart could not be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DiscError {
+pub enum SourceError {
     /// No such file, an empty drive, or no chart with that key.
     NotFound,
-    /// The disc is there but could not be read.
+    /// The source is there but could not be read.
     Unreadable,
-    /// A disc the reader knows by name but does not read yet (its name and
-    /// product code), or one it does not know at all (`None`).
+    /// A source the reader knows by name but does not read yet (its name and
+    /// an id, a disc's product code), or one it does not know at all (`None`).
     NotSupported(Option<(String, String)>),
     /// The chart is not one the reader can make.
     NotAChart,
 }
 
-/// Opens discs. The reader the player is built with or loads.
-pub trait DiscReader: Send + Sync {
-    /// The disc at `source`, read afresh (a drive may hold another disc by now).
-    fn open(&self, source: &str) -> Result<Box<dyn Disc>, DiscError>;
+/// Opens sources: one reader for each kind (game discs, another game's
+/// data), each in its own plugin.
+pub trait SourceReader: Send + Sync {
+    /// Whether `target` (a library entry: a file or a drive) is the kind of
+    /// source this reader reads. Decided from the name alone, without
+    /// reading it.
+    fn claims(&self, target: &str) -> bool;
 
-    /// Chart `key` of the disc at `source`. The reader may keep what it read
-    /// of an image file for the next chart of the same disc.
-    fn open_chart(&self, source: &str, key: &str) -> Result<Box<dyn DiscChart>, DiscError>;
+    /// The source at `source`, read afresh (a drive may hold another disc by now).
+    fn open(&self, source: &str) -> Result<Box<dyn Source>, SourceError>;
+
+    /// Chart `key` of the source at `source`. The reader may keep what it read
+    /// of a file for the next chart of the same source.
+    fn open_chart(&self, source: &str, key: &str) -> Result<Box<dyn SourceChart>, SourceError>;
+
+    /// The key of chart `key` arranged for a keyboard by `arrange`
+    /// (`chart_arrange::Arrange::key`), when the reader arranges that chart
+    /// itself; `None` leaves arranging to the player.
+    fn arranged_key(&self, key: &str, arrange: &str) -> Option<String> {
+        let _ = (key, arrange);
+        None
+    }
+
+    /// Whether `key` is a chart the reader arranged (`arranged_key`).
+    fn is_arranged(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
 }
 
-/// A disc's songs.
-pub trait Disc: Send {
-    /// Every chart on the disc, in the disc's order.
+/// A source's songs.
+pub trait Source: Send {
+    /// Every chart in the source, in its order.
     fn charts(&mut self) -> Vec<ListedChart>;
 
-    /// The name the player files this disc's word pictures under (`iidx14`,
-    /// `gfdm`): one per game, shared by every copy of it.
+    /// The name the player files this source's word pictures under
+    /// (`iidx14`, `gfdm`): one per game, shared by every copy of it.
     fn names_slug(&self) -> &str;
 
     /// Each song's word pictures, by song id. Slow: the player asks only when
-    /// its own copy is missing or older than the disc.
+    /// its own copy is missing or older than the source.
     fn song_names(&mut self) -> HashMap<u32, SongNames>;
 
-    /// The disc's courses (dan and EXPERT), `None` when it has none.
+    /// The source's courses (dan and EXPERT), `None` when it has none.
     fn courses(&mut self) -> Option<CourseTable>;
 }
 
-/// A chart as a disc lists it.
+/// A chart as a source lists it.
 #[derive(Debug, Clone)]
 pub struct ListedChart {
     pub key: String,
@@ -68,18 +86,18 @@ pub struct ListedChart {
 }
 
 /// One chart, open to be played.
-pub trait DiscChart: Send {
+pub trait SourceChart: Send {
     /// The chart as BMS text (as `ListedChart::bms`).
-    fn bms(&mut self) -> Result<String, DiscError>;
+    fn bms(&mut self) -> Result<String, SourceError>;
 
-    /// The chart laid out from the disc's own times, where the reader has
+    /// The chart laid out from the source.s own times, where the reader has
     /// that (closer than the BMS text, whose positions are rounded). `None`
     /// when the BMS text is the chart.
-    fn native(&mut self) -> Result<Option<NativeChart>, DiscError>;
+    fn native(&mut self) -> Result<Option<NativeChart>, SourceError>;
 
     /// The sounds `wanted` names (each by the id the chart plays it under and
     /// the name the chart gives it: `#WAVxx`, or the native chart's
-    /// `sound_name`), decoded at the disc's volume. `done` hears how many have
+    /// `sound_name`), decoded at the source's volume. `done` hears how many have
     /// been decoded so far.
     fn sounds(&mut self, wanted: &[(u16, &str)], done: &mut dyn FnMut(usize)) -> Vec<(u16, Pcm)>;
 
@@ -87,7 +105,7 @@ pub trait DiscChart: Send {
     fn is_music(&self, name: &str) -> bool;
 
     /// The background video (an MPEG program stream) and the aspect it is
-    /// shown at, when the disc says.
+    /// shown at, when the source says.
     fn video(&mut self) -> Option<(Vec<u8>, Option<f32>)>;
 
     /// What the stage art shows, as a key the player caches the picture by.
@@ -95,7 +113,7 @@ pub trait DiscChart: Send {
     /// The stage art (loading card or banner), on a 4:3 canvas.
     fn stage_image(&mut self) -> Option<Rgba>;
     /// The song select's picture, as `stage_key` (the stage art's when the
-    /// disc has no other).
+    /// source has no other).
     fn select_art_key(&mut self) -> Option<String> {
         self.stage_key()
     }
@@ -116,7 +134,7 @@ pub enum KeyMode {
     Keys14,
 }
 
-/// A chart laid out in bars, from the disc's own note times.
+/// A chart laid out in bars, from the source's own note times.
 #[derive(Debug, Clone, Default)]
 pub struct NativeChart {
     pub title: String,
@@ -137,7 +155,7 @@ pub struct NativeChart {
 }
 
 impl NativeChart {
-    /// The name a native chart's sound goes by (`DiscChart::sounds`).
+    /// The name a native chart's sound goes by (`SourceChart::sounds`).
     pub fn sound_name(sound: u16) -> String {
         format!("{sound:04}.wav")
     }
@@ -182,25 +200,25 @@ pub struct Mask {
 }
 
 /// A song's word pictures: its title and its artist. `None` where the
-/// record or the disc gives none.
+/// record or the source gives none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SongNames {
     /// The title as the song list's big picture (the detail panel's).
     pub title: Option<Mask>,
-    /// The small title picture the list rows use, where the disc has one
+    /// The small title picture the list rows use, where the source has one
     /// (IIDX). `None` means the rows use `title`.
     pub small_title: Option<Mask>,
     pub artist: Option<Mask>,
-    /// The genre picture (IIDX), where the disc has one.
+    /// The genre picture (IIDX), where the source has one.
     pub genre: Option<Mask>,
-    /// Whether the disc is pop'n music (its picture is a banner bar).
+    /// Whether the game is pop'n music (its picture is a banner bar).
     pub popn: bool,
 }
 
-/// A disc's courses.
+/// A source's courses.
 #[derive(Debug, Clone)]
 pub struct CourseTable {
-    /// Where the disc's table goes among the others (the order the games
+    /// Where the source's table goes among the others (the order the games
     /// came out).
     pub order: u32,
     /// The game's name, for the table's.

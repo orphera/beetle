@@ -3,7 +3,7 @@
 //! Sources are the folders from `beetle_core::collection_folders` (library
 //! folders and the songs folder), the active package states in the registry,
 //! and the game discs listed in the library (`.iso` images and drives, read
-//! with the disc reader, `disc_reader`). A copy of a chart is a file (or package entry) whose bytes have the
+//! by reader plugins, `sources`). A copy of a chart is a file (or package entry) whose bytes have the
 //! same `ChartId`; the game lists each chart once, loading the copy that
 //! `beetle_core::choose_load_index` picks among the copies in the same order
 //! `bpm` uses: folders before packages, then source, then path. Each game
@@ -277,8 +277,9 @@ pub fn scan_sources(folders: &[String], packages_root: Option<&Path>) -> Vec<Son
     // a folder listed inside another one is read once, without asking the
     // file system for every file's canonical path.
     let mut jobs: Vec<(&String, PathBuf)> = Vec::new();
-    let (discs, folders): (Vec<&String>, Vec<&String>) =
-        folders.iter().partition(|f| disc_api::is_disc_target(f));
+    let (discs, folders): (Vec<&String>, Vec<&String>) = folders
+        .iter()
+        .partition(|f| bms_package_manager::is_source_entry(f));
     boot_progress::begin(Stage::Listing, 0);
     for folder in folders {
         let root = Path::new(folder);
@@ -352,8 +353,9 @@ fn scan_sources_incremental(
     let mut refresh_folders = HashSet::new();
     let mut current_stamps = HashMap::new();
     let mut source_cache = SourceCache::default();
-    let (discs, folders): (Vec<&String>, Vec<&String>) =
-        folders.iter().partition(|f| disc_api::is_disc_target(f));
+    let (discs, folders): (Vec<&String>, Vec<&String>) = folders
+        .iter()
+        .partition(|f| bms_package_manager::is_source_entry(f));
     boot_progress::begin(Stage::Listing, 0);
     for folder in folders {
         let root = Path::new(folder);
@@ -681,21 +683,21 @@ fn read_discs_parallel(discs: &[&String]) -> Vec<Copy> {
     })
 }
 
-/// The charts on a game disc, each a copy with nothing missing. Nothing for
-/// a disc that cannot be read (an empty drive) or a game the disc reader
-/// does not read.
+/// The charts of a source a reader plugin reads (a game disc), each a copy
+/// with nothing missing. Nothing for a source that cannot be read (an empty
+/// drive), or that no reader claims or reads.
 fn read_disc(target: &str) -> Vec<Copy> {
     // A drive is stored as `E:`, however the library spells it.
-    let source = match disc_api::as_drive_letter(target) {
+    let source = match bms_package_manager::as_drive_letter(target) {
         Some(letter) => format!("{letter}:"),
         None => target.to_string(),
     };
-    let Some(reader) = crate::disc_reader::reader() else {
+    let Some(reader) = crate::sources::reader_for(&source) else {
         return Vec::new();
     };
     let mut disc = match reader.open(&source) {
         Ok(disc) => disc,
-        Err(disc_api::DiscError::NotSupported(Some((name, code)))) => {
+        Err(source_api::SourceError::NotSupported(Some((name, code)))) => {
             println!("[library] {source}: {name} ({code}) is not read yet");
             return Vec::new();
         }

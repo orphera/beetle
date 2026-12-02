@@ -1909,7 +1909,7 @@ mod tests {
                 let mut d = cs_disc::open(&image).unwrap();
                 let volume = cs_disc::Volume::open(&mut d).unwrap();
                 let index = cs_disc::gfdm::Disc::open(&mut d, &volume).unwrap().unwrap();
-                let (id, _) = disc_api::gfdm::ChartRef::parse(key).unwrap();
+                let (id, _) = cs_disc::gfdm_bms::ChartRef::parse(key).unwrap();
                 let info = index
                     .songs(&mut d)
                     .unwrap()

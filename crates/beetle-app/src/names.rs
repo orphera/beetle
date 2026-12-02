@@ -1,5 +1,5 @@
 //! Word pictures of game disc songs: each song's title and artist as the
-//! disc draws them (`disc_api::Mask`), kept in `.cache/names/<edition>.names`
+//! disc draws them (`source_api::Mask`), kept in `.cache/names/<edition>.names`
 //! The file is made from the disc once, when the
 //! disc is scanned, and reused while it is newer than the disc image, the same
 //! rule `songs.cache` follows. Without it a song shows its text title.
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use beetle_core::ChartId;
-use disc_api::{Disc, Mask, SongNames};
+use source_api::{Mask, SongNames, Source};
 
 const MAGIC: &[u8; 4] = b"BNMD";
 /// Raised when the discs' names are read differently, so that older files
@@ -214,7 +214,7 @@ pub fn remove_unreadable() {
 /// `source` (the disc image's path, or the drive); `charts` lists each chart
 /// the scan made with its song id. Errors are ignored: the songs then show
 /// their text titles.
-pub fn ensure(disc: &mut dyn Disc, source: &str, charts: &[(ChartId, u32)]) {
+pub fn ensure(disc: &mut dyn Source, source: &str, charts: &[(ChartId, u32)]) {
     let slug = disc.names_slug().to_string();
     if is_current(&slug, Path::new(source)) {
         return;

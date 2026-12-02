@@ -1,5 +1,5 @@
 //! A chart on a game disc (`disc:<image or drive>::<chart key>`), read by the
-//! disc reader (`disc_api`, `crate::disc_reader`): gameplay uses the reader's
+//! reader plugin that claims the disc (`source_api`, `crate::sources`): gameplay uses the reader's
 //! native chart where it has one (IIDX and pop'n, laid out from the disc's own
 //! times), the BMS text otherwise (GuitarFreaks & DrumMania).
 
@@ -9,27 +9,27 @@ use beetle_audio::{PcmBuffer, SampleBank};
 use beetle_core::bms::{TimingEvent, TimingEventKind};
 use beetle_core::{BmpId, BmsChart, BmsHeader, Lane, NoteEvent, NoteType, PlayMode, WavId};
 use beetle_render::{ColorRgba, ImageBuffer};
-use disc_api::{DiscChart, DiscError, KeyMode, NativeChart, Pcm};
+use source_api::{KeyMode, NativeChart, Pcm, SourceChart, SourceError};
 
 use super::{progress, ChartLoadError, SongSource, StageArt, VideoSource};
 
 pub(super) struct DiscSource {
-    chart: Box<dyn DiscChart>,
+    chart: Box<dyn SourceChart>,
 }
 
-impl From<DiscError> for ChartLoadError {
-    fn from(e: DiscError) -> Self {
+impl From<SourceError> for ChartLoadError {
+    fn from(e: SourceError) -> Self {
         match e {
-            DiscError::NotFound | DiscError::NotSupported(_) => ChartLoadError::NotFound,
-            DiscError::Unreadable => ChartLoadError::Unreadable,
-            DiscError::NotAChart => ChartLoadError::NotAChart,
+            SourceError::NotFound | SourceError::NotSupported(_) => ChartLoadError::NotFound,
+            SourceError::Unreadable => ChartLoadError::Unreadable,
+            SourceError::NotAChart => ChartLoadError::NotAChart,
         }
     }
 }
 
 impl DiscSource {
     pub(super) fn open(image: &str, key: &str) -> Result<Self, ChartLoadError> {
-        let reader = crate::disc_reader::reader().ok_or(ChartLoadError::NotFound)?;
+        let reader = crate::sources::reader_for(image).ok_or(ChartLoadError::NotFound)?;
         Ok(Self {
             chart: reader.open_chart(image, key)?,
         })
@@ -63,7 +63,7 @@ impl DiscSource {
 }
 
 /// A picture as the renderer's image.
-fn image(picture: disc_api::Rgba) -> StageArt {
+fn image(picture: source_api::Rgba) -> StageArt {
     let mut image = ImageBuffer::new(picture.width, picture.height, ColorRgba::new(0, 0, 0, 255));
     for (out, [r, g, b, a]) in image.pixels.iter_mut().zip(picture.pixels) {
         *out = ColorRgba::new(r, g, b, a);

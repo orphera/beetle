@@ -1,16 +1,16 @@
-//! A disc reader in its own DLL, behind a C ABI of three functions:
+//! A source reader in its own DLL, behind a C ABI of three functions:
 //!
-//! - `beetle_disc_abi() -> u32`: the ABI version (`ABI_VERSION`); the player
+//! - `beetle_source_abi() -> u32`: the ABI version (`ABI_VERSION`); the player
 //!   uses a DLL only when it matches.
-//! - `beetle_disc_call(request, len, progress, context) -> Buffer`: one call
+//! - `beetle_source_call(request, len, progress, context) -> Buffer`: one call
 //!   (`Op` and its arguments, `wire`), answered with a status byte (0 done,
-//!   1 failed) and the answer or the `DiscError`. `progress` (may be null)
+//!   1 failed) and the answer or the `SourceError`. `progress` (may be null)
 //!   hears `context` and a count while sounds decode.
-//! - `beetle_disc_free(Buffer)`: gives an answer back to the DLL to drop.
+//! - `beetle_source_free(Buffer)`: gives an answer back to the DLL to drop.
 //!
 //! The DLL side is `serve` (the DLL's functions call it with its reader);
-//! the player side is `Plugin`, a `DiscReader` that calls the DLL. A disc or
-//! chart the DLL opened is a handle; the player closes it when dropped.
+//! the player side is `Plugin`, a `SourceReader` that calls the DLL. A source
+//! or chart the DLL opened is a handle; the player closes it when dropped.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -19,14 +19,14 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::wire::{Bytes, Reader, Wire, Writer};
 use crate::{
-    CourseTable, Disc, DiscChart, DiscError, DiscReader, ListedChart, NativeChart, Pcm, Rgba,
-    SongNames,
+    CourseTable, ListedChart, NativeChart, Pcm, Rgba, SongNames, Source, SourceChart, SourceError,
+    SourceReader,
 };
 
 /// Raised whenever the calls or their bytes change.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
-/// An answer the DLL made, until `beetle_disc_free` drops it.
+/// An answer the DLL made, until `beetle_source_free` drops it.
 #[repr(C)]
 pub struct Buffer {
     pub ptr: *mut u8,
@@ -61,9 +61,12 @@ pub type Progress = Option<unsafe extern "C" fn(context: *mut c_void, done: usiz
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Op {
-    OpenDisc = 1,
+    OpenSource = 1,
     OpenChart = 2,
     Close = 3,
+    Claims = 4,
+    ArrangedKey = 5,
+    IsArranged = 6,
     Charts = 10,
     NamesSlug = 11,
     SongNames = 12,
@@ -83,9 +86,12 @@ impl Op {
     fn from_u8(n: u8) -> Option<Op> {
         use Op::*;
         [
-            OpenDisc,
+            OpenSource,
             OpenChart,
             Close,
+            Claims,
+            ArrangedKey,
+            IsArranged,
             Charts,
             NamesSlug,
             SongNames,
@@ -108,8 +114,8 @@ impl Op {
 // The DLL side.
 
 enum Object {
-    Disc(Box<dyn Disc>),
-    Chart(Box<dyn DiscChart>),
+    Source(Box<dyn Source>),
+    Chart(Box<dyn SourceChart>),
 }
 
 /// What the DLL has open, by handle. A call takes its object out while it
@@ -137,7 +143,7 @@ fn ok(w: Writer) -> Vec<u8> {
     out
 }
 
-fn failed(e: DiscError) -> Vec<u8> {
+fn failed(e: SourceError) -> Vec<u8> {
     let mut w = Writer(vec![1]);
     w.put(&e);
     w.0
@@ -149,10 +155,10 @@ fn answer<T: Wire>(v: T) -> Vec<u8> {
     ok(w)
 }
 
-/// Answers one call with `reader`: what the DLL's `beetle_disc_call` does.
+/// Answers one call with `reader`: what the DLL's `beetle_source_call` does.
 /// A panic in the reader answers as `Unreadable`.
 pub fn serve(
-    reader: &dyn DiscReader,
+    reader: &dyn SourceReader,
     request: &[u8],
     progress: Progress,
     context: *mut c_void,
@@ -160,28 +166,40 @@ pub fn serve(
     let run = std::panic::AssertUnwindSafe(|| {
         serve_call(reader, request, progress, context).unwrap_or_else(failed)
     });
-    std::panic::catch_unwind(run).unwrap_or_else(|_| failed(DiscError::Unreadable))
+    std::panic::catch_unwind(run).unwrap_or_else(|_| failed(SourceError::Unreadable))
 }
 
 fn serve_call(
-    reader: &dyn DiscReader,
+    reader: &dyn SourceReader,
     request: &[u8],
     progress: Progress,
     context: *mut c_void,
-) -> Result<Vec<u8>, DiscError> {
-    let bad = || DiscError::Unreadable;
+) -> Result<Vec<u8>, SourceError> {
+    let bad = || SourceError::Unreadable;
     let mut r = Reader(request);
     let op = Op::from_u8(r.take().ok_or_else(bad)?).ok_or_else(bad)?;
     match op {
-        Op::OpenDisc => {
+        Op::OpenSource => {
             let source: String = r.take().ok_or_else(bad)?;
-            let disc = reader.open(&source)?;
-            return Ok(answer(keep(Object::Disc(disc))));
+            let source = reader.open(&source)?;
+            return Ok(answer(keep(Object::Source(source))));
         }
         Op::OpenChart => {
             let (source, key): (String, String) = r.take().ok_or_else(bad)?;
             let chart = reader.open_chart(&source, &key)?;
             return Ok(answer(keep(Object::Chart(chart))));
+        }
+        Op::Claims => {
+            let target: String = r.take().ok_or_else(bad)?;
+            return Ok(answer(reader.claims(&target)));
+        }
+        Op::ArrangedKey => {
+            let (key, arrange): (String, String) = r.take().ok_or_else(bad)?;
+            return Ok(answer(reader.arranged_key(&key, &arrange)));
+        }
+        Op::IsArranged => {
+            let key: String = r.take().ok_or_else(bad)?;
+            return Ok(answer(reader.is_arranged(&key)));
         }
         _ => {}
     }
@@ -190,13 +208,13 @@ fn serve_call(
         lock().remove(&handle);
         return Ok(answer(true));
     }
-    let mut object = lock().remove(&handle).ok_or(DiscError::NotFound)?;
+    let mut object = lock().remove(&handle).ok_or(SourceError::NotFound)?;
     let result = match &mut object {
-        Object::Disc(disc) => match op {
-            Op::Charts => Ok(answer(disc.charts())),
-            Op::NamesSlug => Ok(answer(disc.names_slug().to_string())),
-            Op::SongNames => Ok(answer(disc.song_names().into_iter().collect::<Vec<_>>())),
-            Op::Courses => Ok(answer(disc.courses())),
+        Object::Source(source) => match op {
+            Op::Charts => Ok(answer(source.charts())),
+            Op::NamesSlug => Ok(answer(source.names_slug().to_string())),
+            Op::SongNames => Ok(answer(source.song_names().into_iter().collect::<Vec<_>>())),
+            Op::Courses => Ok(answer(source.courses())),
             _ => Err(bad()),
         },
         Object::Chart(chart) => match op {
@@ -265,14 +283,14 @@ impl Plugin {
         // SAFETY: the symbols are the DLL's exports with these signatures
         // (`disc-plugin`), checked by the version first.
         unsafe {
-            let abi: AbiFn = std::mem::transmute(symbol("beetle_disc_abi")?);
+            let abi: AbiFn = std::mem::transmute(symbol("beetle_source_abi")?);
             let version = abi();
             if version != ABI_VERSION {
                 return Err(LoadError::Version(version));
             }
             Ok(Plugin {
-                call: std::mem::transmute::<*const c_void, CallFn>(symbol("beetle_disc_call")?),
-                free: std::mem::transmute::<*const c_void, FreeFn>(symbol("beetle_disc_free")?),
+                call: std::mem::transmute::<*const c_void, CallFn>(symbol("beetle_source_call")?),
+                free: std::mem::transmute::<*const c_void, FreeFn>(symbol("beetle_source_free")?),
             })
         }
     }
@@ -282,7 +300,7 @@ impl Plugin {
         &self,
         request: &Writer,
         done: Option<&mut dyn FnMut(usize)>,
-    ) -> Result<Vec<u8>, DiscError> {
+    ) -> Result<Vec<u8>, SourceError> {
         unsafe extern "C" fn hear(context: *mut c_void, n: usize) {
             // SAFETY: `context` is the `&mut dyn FnMut` below, alive for the call.
             let done = unsafe { &mut *(context as *mut &mut dyn FnMut(usize)) };
@@ -303,14 +321,14 @@ impl Plugin {
         };
         match bytes.split_first() {
             Some((0, rest)) => Ok(rest.to_vec()),
-            Some((1, rest)) => Err(Reader(rest).take().unwrap_or(DiscError::Unreadable)),
-            _ => Err(DiscError::Unreadable),
+            Some((1, rest)) => Err(Reader(rest).take().unwrap_or(SourceError::Unreadable)),
+            _ => Err(SourceError::Unreadable),
         }
     }
 
-    fn ask<T: Wire>(&self, request: Writer) -> Result<T, DiscError> {
+    fn ask<T: Wire>(&self, request: Writer) -> Result<T, SourceError> {
         let bytes = self.call(&request, None)?;
-        Reader(&bytes).take().ok_or(DiscError::Unreadable)
+        Reader(&bytes).take().ok_or(SourceError::Unreadable)
     }
 }
 
@@ -333,7 +351,7 @@ struct Handle {
 }
 
 impl Handle {
-    fn ask<T: Wire>(&self, op: Op) -> Result<T, DiscError> {
+    fn ask<T: Wire>(&self, op: Op) -> Result<T, SourceError> {
         self.plugin.ask(on(op, self.handle))
     }
 }
@@ -344,19 +362,37 @@ impl Drop for Handle {
     }
 }
 
-impl DiscReader for &'static Plugin {
-    fn open(&self, source: &str) -> Result<Box<dyn Disc>, DiscError> {
-        let mut w = request(Op::OpenDisc);
+impl SourceReader for &'static Plugin {
+    fn claims(&self, target: &str) -> bool {
+        let mut w = request(Op::Claims);
+        w.put(&target.to_string());
+        self.ask(w).unwrap_or(false)
+    }
+
+    fn arranged_key(&self, key: &str, arrange: &str) -> Option<String> {
+        let mut w = request(Op::ArrangedKey);
+        w.put(&(key.to_string(), arrange.to_string()));
+        self.ask(w).ok().flatten()
+    }
+
+    fn is_arranged(&self, key: &str) -> bool {
+        let mut w = request(Op::IsArranged);
+        w.put(&key.to_string());
+        self.ask(w).unwrap_or(false)
+    }
+
+    fn open(&self, source: &str) -> Result<Box<dyn Source>, SourceError> {
+        let mut w = request(Op::OpenSource);
         w.put(&source.to_string());
         let handle = Handle {
             plugin: self,
             handle: self.ask(w)?,
         };
         let slug = handle.ask(Op::NamesSlug)?;
-        Ok(Box::new(PluginDisc { handle, slug }))
+        Ok(Box::new(PluginSource { handle, slug }))
     }
 
-    fn open_chart(&self, source: &str, key: &str) -> Result<Box<dyn DiscChart>, DiscError> {
+    fn open_chart(&self, source: &str, key: &str) -> Result<Box<dyn SourceChart>, SourceError> {
         let mut w = request(Op::OpenChart);
         w.put(&(source.to_string(), key.to_string()));
         Ok(Box::new(Handle {
@@ -366,12 +402,12 @@ impl DiscReader for &'static Plugin {
     }
 }
 
-struct PluginDisc {
+struct PluginSource {
     handle: Handle,
     slug: String,
 }
 
-impl Disc for PluginDisc {
+impl Source for PluginSource {
     fn charts(&mut self) -> Vec<ListedChart> {
         self.handle.ask(Op::Charts).unwrap_or_default()
     }
@@ -387,11 +423,11 @@ impl Disc for PluginDisc {
     }
 }
 
-impl DiscChart for Handle {
-    fn bms(&mut self) -> Result<String, DiscError> {
+impl SourceChart for Handle {
+    fn bms(&mut self) -> Result<String, SourceError> {
         self.ask(Op::Bms)
     }
-    fn native(&mut self) -> Result<Option<NativeChart>, DiscError> {
+    fn native(&mut self) -> Result<Option<NativeChart>, SourceError> {
         self.ask(Op::Native)
     }
     fn sounds(&mut self, wanted: &[(u16, &str)], done: &mut dyn FnMut(usize)) -> Vec<(u16, Pcm)> {
@@ -478,25 +514,31 @@ mod tests {
 
     /// A reader with one disc and one chart, to answer calls in-process.
     struct Fake;
-    struct FakeDisc;
+    struct FakeSource;
     struct FakeChart;
 
-    impl DiscReader for Fake {
-        fn open(&self, source: &str) -> Result<Box<dyn Disc>, DiscError> {
+    impl SourceReader for Fake {
+        fn claims(&self, target: &str) -> bool {
+            target.ends_with(".iso")
+        }
+        fn arranged_key(&self, key: &str, arrange: &str) -> Option<String> {
+            Some(format!("{key}@{arrange}"))
+        }
+        fn open(&self, source: &str) -> Result<Box<dyn Source>, SourceError> {
             match source {
-                "a.iso" => Ok(Box::new(FakeDisc)),
-                _ => Err(DiscError::NotSupported(Some(("X".into(), "Y".into())))),
+                "a.iso" => Ok(Box::new(FakeSource)),
+                _ => Err(SourceError::NotSupported(Some(("X".into(), "Y".into())))),
             }
         }
-        fn open_chart(&self, _: &str, key: &str) -> Result<Box<dyn DiscChart>, DiscError> {
+        fn open_chart(&self, _: &str, key: &str) -> Result<Box<dyn SourceChart>, SourceError> {
             match key {
                 "k" => Ok(Box::new(FakeChart)),
-                _ => Err(DiscError::NotFound),
+                _ => Err(SourceError::NotFound),
             }
         }
     }
 
-    impl Disc for FakeDisc {
+    impl Source for FakeSource {
         fn charts(&mut self) -> Vec<ListedChart> {
             vec![ListedChart {
                 key: "k".into(),
@@ -515,11 +557,11 @@ mod tests {
         }
     }
 
-    impl DiscChart for FakeChart {
-        fn bms(&mut self) -> Result<String, DiscError> {
-            Err(DiscError::NotAChart)
+    impl SourceChart for FakeChart {
+        fn bms(&mut self) -> Result<String, SourceError> {
+            Err(SourceError::NotAChart)
         }
-        fn native(&mut self) -> Result<Option<NativeChart>, DiscError> {
+        fn native(&mut self) -> Result<Option<NativeChart>, SourceError> {
             Ok(None)
         }
         fn sounds(
@@ -561,7 +603,7 @@ mod tests {
     #[test]
     fn calls_answered_by_serve_read_back() {
         let reader = Fake;
-        let ask = |w: Writer| -> Result<Vec<u8>, DiscError> {
+        let ask = |w: Writer| -> Result<Vec<u8>, SourceError> {
             let bytes = serve(&reader, &w.0, None, std::ptr::null_mut());
             match bytes.split_first() {
                 Some((0, rest)) => Ok(rest.to_vec()),
@@ -569,13 +611,13 @@ mod tests {
                 _ => panic!(),
             }
         };
-        let mut w = request(Op::OpenDisc);
+        let mut w = request(Op::OpenSource);
         w.put(&"b.iso".to_string());
         assert_eq!(
             ask(w),
-            Err(DiscError::NotSupported(Some(("X".into(), "Y".into()))))
+            Err(SourceError::NotSupported(Some(("X".into(), "Y".into()))))
         );
-        let mut w = request(Op::OpenDisc);
+        let mut w = request(Op::OpenSource);
         w.put(&"a.iso".to_string());
         let disc: u64 = Reader(&ask(w).unwrap()).take().unwrap();
         let charts: Vec<ListedChart> = Reader(&ask(on(Op::Charts, disc)).unwrap()).take().unwrap();
@@ -583,13 +625,20 @@ mod tests {
         let mut w = request(Op::OpenChart);
         w.put(&("a.iso".to_string(), "k".to_string()));
         let chart: u64 = Reader(&ask(w).unwrap()).take().unwrap();
-        assert_eq!(ask(on(Op::Bms, chart)), Err(DiscError::NotAChart));
+        assert_eq!(ask(on(Op::Bms, chart)), Err(SourceError::NotAChart));
         let mut w = on(Op::Sounds, chart);
         w.put(&vec![(5u16, "x".to_string())]);
         let sounds: Vec<(u16, Pcm)> = Reader(&ask(w).unwrap()).take().unwrap();
         assert_eq!(sounds[0].1.channels, vec![vec![5]]);
+        let mut w = request(Op::Claims);
+        w.put(&"a.iso".to_string());
+        assert!(Reader(&ask(w).unwrap()).take::<bool>().unwrap());
+        let mut w = request(Op::ArrangedKey);
+        w.put(&("k".to_string(), "4k".to_string()));
+        let key: Option<String> = Reader(&ask(w).unwrap()).take().unwrap();
+        assert_eq!(key.as_deref(), Some("k@4k"));
         // A closed handle is gone.
         ask(on(Op::Close, chart)).unwrap();
-        assert_eq!(ask(on(Op::Bms, chart)), Err(DiscError::NotFound));
+        assert_eq!(ask(on(Op::Bms, chart)), Err(SourceError::NotFound));
     }
 }

@@ -16,7 +16,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use beetle_core::{disc_address, PlayMode, SongAddress, SongMetadata};
 use chart_arrange::{Arrange, Preset, LANE_COUNTS, MAX_MIX, MAX_NOISE, MAX_RUN};
-use disc_api::gfdm::ChartRef;
+use source_api::SourceReader;
 
 /// Which features an arranged chart gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,31 +234,47 @@ impl ArrangeSetting {
     /// How `song`'s chart opens with the option, `None` when it opens as it
     /// is: the option is off, or the chart is already an arranged one.
     pub fn target(&self, song: &SongMetadata) -> Option<Target> {
+        self.target_with(song, crate::sources::reader_for)
+    }
+
+    /// `target`, asking `reader_for` for the reader of a source's chart:
+    /// a reader that arranges the chart itself gives its arranged key.
+    fn target_with(
+        &self,
+        song: &SongMetadata,
+        reader_for: impl Fn(&str) -> Option<&'static dyn SourceReader>,
+    ) -> Option<Target> {
         if !self.on {
             return None;
         }
         let mode = crate::arrange_chart::arranged_mode(self.arrange.lanes);
         if let SongAddress::Disc { image, chart } = SongAddress::parse(&song.file_path) {
-            if let Some((id, chart)) = ChartRef::parse(chart) {
-                if chart.arrange.is_some() {
+            if let Some(reader) = reader_for(image) {
+                if reader.is_arranged(chart) {
                     return None;
                 }
-                let arranged = chart.arranged(self.effective());
-                return Some(Target::Address(
-                    disc_address(image, &arranged.key(id)),
-                    mode,
-                ));
+                if let Some(key) = reader.arranged_key(chart, &self.effective().key()) {
+                    return Some(Target::Address(disc_address(image, &key), mode));
+                }
             }
         }
         Some(Target::Loaded(self.effective(), mode))
     }
 }
 
-/// Whether `address` is an arranged GFDM chart (its key carries `@...`).
+/// Whether `address` is a chart its reader arranged (a GFDM disc chart with
+/// `@...` in its key).
 pub fn is_arranged_address(address: &str) -> bool {
+    is_arranged_with(address, crate::sources::reader_for)
+}
+
+fn is_arranged_with(
+    address: &str,
+    reader_for: impl Fn(&str) -> Option<&'static dyn SourceReader>,
+) -> bool {
     match SongAddress::parse(address) {
-        SongAddress::Disc { chart, .. } => {
-            ChartRef::parse(chart).is_some_and(|(_, c)| c.arrange.is_some())
+        SongAddress::Disc { image, chart } => {
+            reader_for(image).is_some_and(|r| r.is_arranged(chart))
         }
         _ => false,
     }
@@ -267,8 +283,8 @@ pub fn is_arranged_address(address: &str) -> bool {
 /// How a chart opens arranged, with the key mode it then plays in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// A GFDM chart: the arranged chart has its own address, and is made
-    /// where its BMS is (the disc reader).
+    /// A chart its reader arranges (GFDM): the arranged chart has its own
+    /// address, and is made where its BMS is (`SourceReader::arranged_key`).
     Address(String, PlayMode),
     /// Any other chart: the loader lays the parsed chart out again
     /// (`arrange_chart`).
@@ -307,54 +323,76 @@ mod tests {
         SongMetadata::from_bytes(path, b"#WAV01 a.wav\n#00111:01\n").unwrap()
     }
 
-    #[test]
-    fn arranged_addresses_are_told_apart() {
-        assert!(is_arranged_address("disc:D:/x.iso::gfdm/404/gf3@6k+auto"));
-        assert!(!is_arranged_address("disc:D:/x.iso::gfdm/404/gf3"));
-        assert!(!is_arranged_address("D:/BMS/a/b.bms"));
+    /// A reader that arranges its `gfdm/` charts itself, as the disc reader
+    /// does: an arranged key is the key, `@` and the arrangement.
+    struct Arranging;
+
+    impl SourceReader for Arranging {
+        fn claims(&self, target: &str) -> bool {
+            target.ends_with(".iso") || target == "E:"
+        }
+        fn open(&self, _: &str) -> Result<Box<dyn source_api::Source>, source_api::SourceError> {
+            Err(source_api::SourceError::NotFound)
+        }
+        fn open_chart(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Box<dyn source_api::SourceChart>, source_api::SourceError> {
+            Err(source_api::SourceError::NotFound)
+        }
+        fn arranged_key(&self, key: &str, arrange: &str) -> Option<String> {
+            (key.starts_with("gfdm/") && !key.contains('@')).then(|| format!("{key}@{arrange}"))
+        }
+        fn is_arranged(&self, key: &str) -> bool {
+            key.contains('@')
+        }
+    }
+
+    fn reader_for(target: &str) -> Option<&'static dyn SourceReader> {
+        Arranging
+            .claims(target)
+            .then_some(&Arranging as &'static dyn SourceReader)
     }
 
     #[test]
-    fn only_an_original_gfdm_chart_is_arranged() {
+    fn arranged_addresses_are_told_apart() {
+        assert!(is_arranged_with(
+            "disc:D:/x.iso::gfdm/404/gf3@6k+auto",
+            reader_for
+        ));
+        assert!(!is_arranged_with("disc:D:/x.iso::gfdm/404/gf3", reader_for));
+        assert!(!is_arranged_with("D:/BMS/a/b.bms", reader_for));
+        // No reader for the source: nothing is arranged there.
+        assert!(!is_arranged_with("disc:D:/x.iso::gfdm/404/gf3@6k", |_| {
+            None
+        }));
+    }
+
+    #[test]
+    fn a_chart_its_reader_arranges_opens_at_the_readers_key() {
         let mut s = ArrangeSetting::default();
         let gf = song("disc:D:/x.iso::gfdm/404/gf3");
-        assert_eq!(s.target(&gf), None);
+        assert_eq!(s.target_with(&gf, reader_for), None);
         s.on = true;
-        let address = |s: &ArrangeSetting, song: &SongMetadata| match s.target(song) {
-            Some(Target::Address(address, mode)) => (address, mode),
-            other => panic!("{other:?}"),
-        };
-        let (found, _) = address(&s, &gf);
-        assert_eq!(found, "disc:D:/x.iso::gfdm/404/gf3@6k+auto");
-        s.preset = PresetChoice::Named(Preset::Flow);
-        assert_eq!(
-            address(&s, &gf).0,
-            "disc:D:/x.iso::gfdm/404/gf3@6k+pitch+bal+hand+vary+split+jj+fig+motif+acc+even+flip+run2"
-        );
         s.preset = PresetChoice::Custom;
-        let (found, mode) = address(&s, &gf);
-        assert_eq!(found, "disc:D:/x.iso::gfdm/404/gf3@6k+pitch+bal+hand+vary");
-        assert_eq!(mode, PlayMode::Keys6);
+        let want = format!("disc:D:/x.iso::gfdm/404/gf3@{}", s.effective().key());
+        assert_eq!(
+            s.target_with(&gf, reader_for),
+            Some(Target::Address(want, PlayMode::Keys6))
+        );
         s.arrange.lanes = 4;
         let dm = song("disc:E:::gfdm/404/dm1");
         assert_eq!(
-            address(&s, &dm),
-            (
-                "disc:E:::gfdm/404/dm1@4k+home+stick+bal+hand+vary".to_string(),
+            s.target_with(&dm, reader_for),
+            Some(Target::Address(
+                format!("disc:E:::gfdm/404/dm1@{}", s.effective().key()),
                 PlayMode::Keys4
-            )
+            ))
         );
-        // Open and bass charts are arranged as guitar charts are.
-        s.arrange.lanes = 6;
-        for part in ["open3", "bass2"] {
-            let chart = song(&format!("disc:D:/x.iso::gfdm/404/{part}"));
-            assert_eq!(
-                address(&s, &chart).0,
-                format!("disc:D:/x.iso::gfdm/404/{part}@6k+pitch+bal+hand+vary")
-            );
-        }
         // An arranged chart is not arranged again.
-        assert_eq!(s.target(&song("disc:D:/x.iso::gfdm/404/gf3@8k")), None);
+        let arranged = song("disc:D:/x.iso::gfdm/404/gf3@8k");
+        assert_eq!(s.target_with(&arranged, reader_for), None);
     }
 
     #[test]
@@ -366,11 +404,12 @@ mod tests {
         s.arrange.lanes = 4;
         for path in [
             "disc:D:/x.iso::017/sp_normal",
+            "disc:D:/x.other::gfdm/404/gf3",
             "D:/BMS/x.bms",
             "D:/x.bmsp::a.bms",
         ] {
             assert_eq!(
-                s.target(&song(path)),
+                s.target_with(&song(path), reader_for),
                 Some(Target::Loaded(s.effective(), PlayMode::Keys4)),
                 "{path}"
             );
@@ -380,11 +419,11 @@ mod tests {
             ..song("D:/BMS/dp.bms")
         };
         assert_eq!(
-            s.target(&double),
+            s.target_with(&double, reader_for),
             Some(Target::Loaded(s.effective(), PlayMode::Keys4))
         );
         s.on = false;
-        assert_eq!(s.target(&song("D:/BMS/x.bms")), None);
+        assert_eq!(s.target_with(&song("D:/BMS/x.bms"), reader_for), None);
     }
 
     #[test]

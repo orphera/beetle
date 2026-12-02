@@ -1,8 +1,0 @@
-[package]
-name = "disc-api"
-version = "0.1.0"
-edition = "2021"
-description = "What the player sees of a console game disc reader: songs, charts, sounds and pictures as plain data"
-
-[dependencies]
-chart-arrange = { workspace = true }

@@ -11,9 +11,9 @@ beetle-render = { workspace = true }
 bms-package = { workspace = true }
 bms-package-manager = { workspace = true }
 chart-arrange = { workspace = true }
-# Game discs are read by a DLL (`disc_reader`, `disc-plugin`); the player
-# sees only `disc-api`.
-disc-api = { workspace = true }
+# Sources other than BMS folders (game discs) are read by plugin DLLs
+# (`sources`, `disc-plugin`); the player sees only `source-api`.
+source-api = { workspace = true }
 winit = { workspace = true }
 rtrb = { workspace = true }
 

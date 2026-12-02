@@ -1,6 +1,7 @@
 //! Reading and writing `library.dat`, the list of legacy BMS folders the
-//! player scans in place, and of game discs it reads (`.iso` images and
-//! drives; shared by `bpm library` and `bpm-gui`).
+//! player scans in place, and of the other sources its reader plugins read
+//! (any entry that is not a folder: a file such as a disc image, or a
+//! drive; shared by `bpm library` and `bpm-gui`).
 
 use beetle_core::LibraryPaths;
 use std::fs;
@@ -21,14 +22,45 @@ pub fn save_library(list: &LibraryPaths) -> std::io::Result<()> {
     beetle_core::write_atomic(library_file(), list.serialize())
 }
 
-/// The letters of the optical drives on this machine.
+/// The letters of the CD/DVD drives on this machine, in order.
+#[cfg(windows)]
 pub fn optical_drives() -> Vec<char> {
-    disc_api::optical_drives()
+    const DRIVE_CDROM: u32 = 5;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLogicalDrives() -> u32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    // SAFETY: GetLogicalDrives takes no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i) as char)
+        .filter(|&letter| {
+            let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain([0]).collect();
+            // SAFETY: `root` is a NUL-terminated UTF-16 string that outlives the call.
+            unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_CDROM }
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn optical_drives() -> Vec<char> {
+    Vec::new()
 }
 
 /// The drive letter a path names when it is a bare drive (`E:`, `E:\`, `E:/`).
 pub fn as_drive_letter(path: &str) -> Option<char> {
-    disc_api::as_drive_letter(path)
+    let mut chars = path.chars();
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    (chars.next() == Some(':') && matches!(chars.as_str(), "" | "\\" | "/"))
+        .then(|| letter.to_ascii_uppercase())
+}
+
+/// Whether a `library.dat` entry is a source a reader plugin reads (a drive,
+/// or anything that is not a folder) rather than a BMS folder.
+pub fn is_source_entry(entry: &str) -> bool {
+    as_drive_letter(entry).is_some() || !std::path::Path::new(entry).is_dir()
 }
 
 /// Absolute form of an existing folder, as the collection stores it (`beetle_core::display_path`).
@@ -40,33 +72,23 @@ pub fn absolute_dir(path: &str) -> Result<String, String> {
     Ok(beetle_core::display_path(&p.to_string_lossy()).to_string())
 }
 
-/// What `library.dat` stores for `path`: a drive as `E:`, a disc image or a
-/// folder as its absolute path. A drive need not hold a disc yet.
+/// What `library.dat` stores for `path`: a drive as `E:`, a file (a disc
+/// image) or a folder as its absolute path. A drive need not hold a disc yet.
 pub fn library_entry(path: &str) -> Result<String, String> {
-    if let Some(letter) = disc_api::as_drive_letter(path) {
+    if let Some(letter) = as_drive_letter(path) {
         return Ok(format!("{letter}:"));
     }
-    if disc_api::is_disc_target(path) {
-        let p = fs::canonicalize(path).map_err(|e| format!("'{path}': {e}"))?;
-        if !p.is_file() {
-            return Err(format!("'{path}' is not a disc image"));
-        }
+    let p = fs::canonicalize(path).map_err(|e| format!("'{path}': {e}"))?;
+    if p.is_file() {
         return Ok(beetle_core::display_path(&p.to_string_lossy()).to_string());
     }
     absolute_dir(path)
 }
 
-/// Whether a `library.dat` entry is there to read: a folder, a disc image
-/// file, or a drive (with or without a disc in it).
+/// Whether a `library.dat` entry is there to read: a folder, a file, or a
+/// drive (with or without a disc in it).
 pub fn entry_present(entry: &str) -> bool {
-    let path = std::path::Path::new(entry);
-    if disc_api::as_drive_letter(entry).is_some() {
-        return true;
-    }
-    if disc_api::is_disc_target(entry) {
-        return path.is_file();
-    }
-    path.is_dir()
+    as_drive_letter(entry).is_some() || std::path::Path::new(entry).exists()
 }
 
 #[cfg(test)]
@@ -89,6 +111,15 @@ mod tests {
         assert!(!entry_present(&dir.join("gone.iso").to_string_lossy()));
         assert!(entry_present(&dir.to_string_lossy()));
         assert!(entry_present("E:"));
+    }
+
+    #[test]
+    fn only_a_bare_drive_is_a_drive_letter() {
+        assert_eq!(as_drive_letter("e:"), Some('E'));
+        assert_eq!(as_drive_letter("E:\\"), Some('E'));
+        assert_eq!(as_drive_letter("E:/"), Some('E'));
+        assert_eq!(as_drive_letter("E:/x.iso"), None);
+        assert_eq!(as_drive_letter("x.iso"), None);
     }
 
     #[test]

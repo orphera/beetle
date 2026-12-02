@@ -309,7 +309,7 @@ pub struct AppState {
     /// Disc word pictures by chart (`words`), read from `.cache/names` on the first
     /// frame; `None` until then.
     pub disc_names: Option<
-        std::collections::HashMap<beetle_core::ChartId, std::sync::Arc<disc_api::SongNames>>,
+        std::collections::HashMap<beetle_core::ChartId, std::sync::Arc<source_api::SongNames>>,
     >,
     /// The song count `disc_names` was read for: a scan that changes the list reads them again.
     pub disc_names_songs: usize,

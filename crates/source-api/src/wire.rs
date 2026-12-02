@@ -3,8 +3,8 @@
 //! list, a byte (0 or 1) before each `Option`.
 
 use crate::{
-    Course, CourseTable, DiscError, KeyMode, ListedChart, Mask, NativeChart, Note, Pcm, Rgba,
-    SongNames,
+    Course, CourseTable, KeyMode, ListedChart, Mask, NativeChart, Note, Pcm, Rgba, SongNames,
+    SourceError,
 };
 
 /// Writes values.
@@ -311,24 +311,24 @@ impl Wire for KeyMode {
     }
 }
 
-impl Wire for DiscError {
+impl Wire for SourceError {
     fn put(&self, w: &mut Writer) {
         match self {
-            DiscError::NotFound => 0u8.put(w),
-            DiscError::Unreadable => 1u8.put(w),
-            DiscError::NotSupported(named) => {
+            SourceError::NotFound => 0u8.put(w),
+            SourceError::Unreadable => 1u8.put(w),
+            SourceError::NotSupported(named) => {
                 2u8.put(w);
                 named.put(w);
             }
-            DiscError::NotAChart => 3u8.put(w),
+            SourceError::NotAChart => 3u8.put(w),
         }
     }
     fn take(r: &mut Reader) -> Option<Self> {
         Some(match u8::take(r)? {
-            0 => DiscError::NotFound,
-            1 => DiscError::Unreadable,
-            2 => DiscError::NotSupported(r.take()?),
-            3 => DiscError::NotAChart,
+            0 => SourceError::NotFound,
+            1 => SourceError::Unreadable,
+            2 => SourceError::NotSupported(r.take()?),
+            3 => SourceError::NotAChart,
             _ => return None,
         })
     }
@@ -389,7 +389,7 @@ mod tests {
             popn: true,
         };
         assert_eq!(round(&names), names);
-        let e = DiscError::NotSupported(Some(("DDR".into(), "SLPM".into())));
+        let e = SourceError::NotSupported(Some(("DDR".into(), "SLPM".into())));
         assert_eq!(round(&e), e);
     }
 

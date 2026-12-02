@@ -120,9 +120,9 @@ dependencies = [
  "bms-package-manager",
  "chart-arrange",
  "cs-disc",
- "disc-api",
  "hound",
  "rtrb",
+ "source-api",
  "winit",
 ]
 
@@ -230,7 +230,6 @@ dependencies = [
  "beetle-render",
  "bms-package",
  "claxon",
- "disc-api",
  "flacenc",
  "hound",
  "serde",
@@ -528,7 +527,7 @@ version = "0.1.0"
 dependencies = [
  "beetle-core",
  "chart-arrange",
- "disc-api",
+ "source-api",
 ]
 
 [[package]]
@@ -574,18 +573,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "disc-api"
-version = "0.1.0"
-dependencies = [
- "chart-arrange",
-]
-
-[[package]]
 name = "disc-plugin"
 version = "0.1.0"
 dependencies = [
  "cs-disc",
- "disc-api",
+ "source-api",
 ]
 
 [[package]]
@@ -2128,6 +2120,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
 ]
+
+[[package]]
+name = "source-api"
+version = "0.1.0"
 
 [[package]]
 name = "stable_deref_trait"

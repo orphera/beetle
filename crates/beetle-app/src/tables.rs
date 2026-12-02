@@ -72,7 +72,7 @@ fn disc_dan_tables(songs: &[SongMetadata]) -> Vec<DifficultyTable> {
 }
 
 fn disc_dan_table(image: &str, songs: &[SongMetadata]) -> Option<(u32, DifficultyTable)> {
-    let mut disc = crate::disc_reader::reader()?.open(image).ok()?;
+    let mut disc = crate::sources::reader_for(image)?.open(image).ok()?;
     let table = disc.courses()?;
     let chart_of = |key: &String| {
         let found = songs
