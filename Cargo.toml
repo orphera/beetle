@@ -3,8 +3,6 @@ members = [
     "crates/bms-hash",
     "crates/chart-arrange",
     "crates/source-api",
-    "crates/cs-disc",
-    "crates/disc-plugin",
     "crates/mpeg-video",
     "crates/beetle-core",
     "crates/beetle-audio",
@@ -23,7 +21,6 @@ beetle-audio = { path = "crates/beetle-audio" }
 beetle-render = { path = "crates/beetle-render" }
 bms-hash = { path = "crates/bms-hash" }
 chart-arrange = { path = "crates/chart-arrange" }
-cs-disc = { path = "crates/cs-disc" }
 source-api = { path = "crates/source-api" }
 mpeg-video = { path = "crates/mpeg-video" }
 bms-package = { path = "crates/bms-package" }

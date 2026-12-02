@@ -119,7 +119,6 @@ dependencies = [
  "bms-package",
  "bms-package-manager",
  "chart-arrange",
- "cs-disc",
  "hound",
  "rtrb",
  "source-api",
@@ -522,15 +521,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cs-disc"
-version = "0.1.0"
-dependencies = [
- "beetle-core",
- "chart-arrange",
- "source-api",
-]
-
-[[package]]
 name = "ctor"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -570,14 +560,6 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
-]
-
-[[package]]
-name = "disc-plugin"
-version = "0.1.0"
-dependencies = [
- "cs-disc",
- "source-api",
 ]
 
 [[package]]

@@ -81,7 +81,8 @@
 - [ ] **B4** 전반적인 최적화: 프로파일 한 번 돌려 큰 것부터 (구체 항목은 측정 후 쪼갬)
 
 ### 디스크
-- [ ] **B52** cs-disc를 별도 저장소의 플러그인으로 빼기 ← 다음. 디스크 복호화 코드와 형식 문서를 공개 저장소 밖으로(2026-11-29 보류했다가 2026-12-02 다시 꺼냄). 앱 쪽 경계를 먼저 좁힘(지금 11개 파일이 `cs_disc::` 약 40개 항목을 씀 → 디스크 → 곡 → BMS 텍스트·PCM·그림을 주는 트레이트 하나), C ABI(`cdylib`) DLL로 읽음. 같이 옮길 것: `docs/specs`의 디스크 문서, `loader/gfdm.rs`, 실제 디스크 테스트(`tests/real_discs.rs`, `tests/disc_tempos.rs`)와 조사용 예제. 공개 저장소의 기록은 다시 쓰지 않고 cs-disc 없는 상태를 새 커밋 하나로 올리는 쪽으로 기울어 있음
+- [x] **B52** cs-disc를 별도 저장소의 플러그인으로 빼기: 디스크 읽기 코드와 형식 문서를 공개 저장소 밖으로. 앱은 `source-api` 경계와 `beetle_*.dll` 플러그인만 앎.
+  - 2026-12-02 3단계 끝: cs-disc·disc-plugin·디스크 형식 문서는 비공개 저장소로, 공개 기록에서도 지움.
   - 2026-12-02 1단계 끝: `crates/disc-api`(트레이트 `DiscReader`→`Disc`→`DiscChart`와 데이터 타입, 드라이브 함수, GFDM 키). cs-disc는 `reader/`로 이를 구현(앱의 `loader/gfdm.rs`와 IIDX 읽기 부분이 그쪽으로 옮김). 앱은 테스트 말고는 `disc_reader.rs` 한 줄만 cs-disc를 부름, `bms-package-manager`는 `disc-api`만 씀. 다음은 2단계: 이 트레이트를 C ABI DLL(`cdylib`) 너머로 옮기고 같은 저장소에서 DLL로 실제 디스크 테스트 통과
   - 2026-12-02 2단계 끝: `disc_api::plugin`(C ABI 함수 세 개, 열린 디스크·채보는 핸들, 값은 `wire.rs` 바이트), `crates/disc-plugin`이 `beetle_disc.dll`을 만듦. 앱은 cs-disc를 링크하지 않고 DLL을 불러 씀(없으면 디스크 없이). 앱의 실제 디스크 테스트 12개가 DLL로 통과(DLL을 치우면 실패하는 것도 확인). 이어서 같은 날 경계를 디스크 밖으로 일반화: `disc-api` → `source-api`(`SourceReader`→`Source`→`SourceChart`, `beetle_source_*`, ABI 2), 플러그인이 대상을 주장(`claims`)하고 편곡 키를 줌(`arranged_key`), 앱은 `beetle_*.dll` 플러그인을 여럿 읽음(`sources.rs`), 드라이브 함수는 `bms-package-manager`로, GFDM 키는 cs-disc로. 다음은 3단계: 비공개 저장소로 옮기기(`cs-disc`, `disc-plugin`, 디스크 문서, 실제 디스크 테스트·예제), 공개 저장소 기록 방식은 그때 확인
 GFDM(GuitarFreaks & DrumMania Masterpiece Silver)은 2026-11-10 플레이 가능(d61d5c0: DM 6K, GF·베이스 4K, 영상 음악 + 다른 파트 자동 연주 + 영상 BGA). 같은 날 소리 고침(87b84ea: 음악 48kHz와 33ms 시작점, 기타 노트를 길이에서 끊기, 베이스 레벨)과 오픈 채보(18a12ad: 파트 3 트랙, 오픈 피크는 4K 네 번째 레인). 이어서 할 것 ← 다음 (자세한 것은 [specs/gfdm_ps2_disc.md](specs/gfdm_ps2_disc.md) 7·8절)
@@ -122,7 +123,7 @@ GFDM(GuitarFreaks & DrumMania Masterpiece Silver)은 2026-11-10 플레이 가능
 GF4DM3(GuitarFreaks 4thMIX & DrumMania 3rdMIX)은 2026-11-15 읽기·플레이 구현(42곡, `cs_disc::gf4dm3`, 형식은 [specs/gf4dm3_ps2_disc.md](specs/gf4dm3_ps2_disc.md)). 사용자가 앱에서 쳐 보고 남긴 것:
 - [x] **B30** GF4DM3 기타 키음이 깨지게 들림(RIGHT ON TIME에서 확인). 음색 음높이(기준 키), 노트 길이로 끊기, 음량·팬, ADPCM 디코드(루프 플래그) 중 무엇인지 다시 확인 — 음높이였음: 기타 음색을 기준 키가 아니라 맡는 키로 냄(대개 한 옥타브 아래)
 - [x] **B31** GF4DM3 BPM이 계속 오락가락함. 지금은 마디선 간격으로 템포를 만들어서(`gf4dm3::meta_track`, 마디당 4박 가정) 마디선이 고르지 않으면 흔들림. 채보나 곡 표에서 실제 BPM을 찾거나, 박선(드럼 종류 8)으로 템포를 잡기 — 드럼 마디선·박선으로 구간마다 템포를 맞춤(`gf4dm3::beat_grid`), 대부분 정수 BPM 하나
-- [x] **B32** GF4DM3 곡 제목: 게임 화면에는 제목이 나오므로 Masterpiece Silver처럼 제목 이미지를 찾아 꺼내기(`GF4DM3.DAT`의 `texdat/*`, `tex/objname.bin` 후보). 지금은 8글자 내부 이름(`AINOSI`)을 씀 — `texdat/gd_music_select.dat`의 TIM 0~45번이 곡 번호 순 제목 그림(RIFF 제외), `gf4dm3::Disc::title`
+- [x] **B32** GF4DM3 곡 제목: 내부 이름 대신 게임의 제목 그림을 씀.
 
 2026-12-02 사용자 메모로 나온 디스크 항목:
 - [x] **B48** IIDX·pop'n 디스크 채보의 BPM이 소수점으로 나오고(14 GOLD Fascination MAXX: 99.9988, 399.6084 — 디스크에는 100·200·400), 곡이 조금 느리게 시작했다가 바뀜(AIR 170.73 → 171). 원인: `ply_bms`가 저장된 정수 템포를 버리고 구간마다 프레임으로 반올림된 마디선에서 템포를 새로 맞췄고, 앞머리 마디에 프레임이 하나 더 들어 있으면 그 구간만 떼어 따로 템포를 줌. 고침(c8925fb 외): 구간의 모든 마디선이 저장 템포(옛 디스크는 맞춘 템포를 반올림한 값)에서 ¾프레임(pop'n 1.5ms) 안이면 그 템포를 쓰고, 가끔 튀는 프레임은 앞 마디 길이를 1/192박 단위로 늘이고 줄여 흡수함. pop'n은 템포를 마디선보다 몇 ms 앞에 적거나 마디 안 단계가 몇 ms 길어서 8ms까지 봐 줌. 앞머리가 저장값과 조금 다른 채보: IIDX 디스크당 93~354 → 6~30, pop'n 8~16 → 0. 남은 소수점 BPM은 게임 데이터 자체가 그 템포인 곡(14 WAT 120.59, pop'n 9 オキナワREMIX 170.30: 마디선이 처음부터 끝까지 그 간격)과 마디 안에서 템포가 여러 번 바뀌며 길이가 맞지 않는 곡(pop'n 9 ミサ·大河ドラマ). 디스크마다 소수점 BPM 채보 수는 `tests/disc_tempos.rs`가 지킴(늘면 실패), `examples/tempo_check.rs`로 채보별 목록. 디스크 채보 id가 바뀌어 옛 기록과 이어지지 않음
