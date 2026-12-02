@@ -86,7 +86,8 @@ pub fn handle_right_press(state: &mut AppState) {
         || state.show_help
         || state.sort_menu.is_some()
         || state.installs.show_skipped
-        || state.installs.question.is_some();
+        || state.installs.question.is_some()
+        || state.fetches.question.is_some();
     if state.screen != AppScreen::SongSelect || blocked {
         return;
     }
@@ -96,7 +97,9 @@ pub fn handle_right_press(state: &mut AppState) {
     if let Some(HitId::ListRow(i)) = hit_at(&state.gpu_ui.ui.current().hits, x, y) {
         state.selected_entry = i;
         state.cursor_settle_time = Instant::now();
-        crate::song_menu::open(state);
+        if !crate::fetch_missing::activate(state) {
+            crate::song_menu::open(state);
+        }
     }
 }
 
@@ -104,7 +107,9 @@ pub fn handle_right_press(state: &mut AppState) {
 pub fn handle_click(state: &mut AppState, id: HitId) {
     // The toast lies over every menu's own regions.
     if id == HitId::Toast {
-        crate::install::toast_clicked(state);
+        if !crate::fetch_missing::toast_clicked(state) {
+            crate::install::toast_clicked(state);
+        }
         return;
     }
     match state.screen {
@@ -118,7 +123,8 @@ pub fn handle_click(state: &mut AppState, id: HitId) {
 }
 
 fn song_select_click(state: &mut AppState, id: HitId) {
-    if crate::install::question_click(state, id) {
+    if crate::install::question_click(state, id) || crate::fetch_missing::question_click(state, id)
+    {
         return;
     }
     if state.song_menu.is_some() {

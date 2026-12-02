@@ -577,6 +577,74 @@ table! {
         ko "난이도표에 있지만 가지고 있지 않은 곡이에요.",
         en "In the difficulty table, but not in your library.",
         ja "難易度表にありますが、まだ持っていない曲です。";
+    pub FOOTER_FETCH =
+        ko "받기",
+        en "Get",
+        ja "入手";
+    pub FETCH_FINDING =
+        ko "'{}' 받을 곳을 찾는 중...",
+        en "Looking for '{}'...",
+        ja "「{}」の入手先を探しています...";
+    pub FETCH_ASK =
+        ko "'{}'을(를) 받을까요?",
+        en "Get '{}'?",
+        ja "「{}」を入手しますか？";
+    pub FETCH_NONE =
+        ko "받을 수 있는 곳을 찾지 못했어요. 본체 페이지에서 직접 받아 주세요.",
+        en "Found nowhere to get it from. Get it from the body page.",
+        ja "入手先が見つかりません。本体のページから入手してください。";
+    pub FETCH_FROM_GINGER =
+        ko "곡 전체 (Ginger Rush): {}",
+        en "Whole song (Ginger Rush): {}",
+        ja "曲全体 (Ginger Rush): {}";
+    pub FETCH_FROM_DIFF =
+        ko "채보 (차분): {}",
+        en "Chart (difference): {}",
+        ja "譜面 (差分): {}";
+    pub FETCH_FROM_BODY =
+        ko "곡 파일 (본체): {}",
+        en "Song files (body): {}",
+        ja "曲ファイル (本体): {}";
+    pub FETCH_INTO =
+        ko "저장 위치: {}",
+        en "Saved in: {}",
+        ja "保存先: {}";
+    pub FETCH_GO =
+        ko "받기",
+        en "Get",
+        ja "入手";
+    pub FETCH_OPEN_BODY =
+        ko "본체 페이지 열기",
+        en "Open the body page",
+        ja "本体のページを開く";
+    pub FETCH_PROGRESS =
+        ko "'{}' 받는 중 {} (누르면 취소)",
+        en "Getting '{}' {} (click to cancel)",
+        ja "「{}」を入手中 {} (クリックで中止)";
+    pub FETCH_DONE =
+        ko "'{}'을(를) 받았어요",
+        en "Got '{}'",
+        ja "「{}」を入手しました";
+    pub FETCH_DONE_NEEDS_BODY =
+        ko "'{}'을(를) 받았어요. 키음 {}개가 없어 본체가 필요해요",
+        en "Got '{}'. {} key sounds are missing: it needs its body",
+        ja "「{}」を入手しました。キー音が{}個なく、本体が必要です";
+    pub FETCH_NO_MATCH =
+        ko "받은 파일에 이 곡의 채보가 없어 저장하지 않았어요",
+        en "The download did not have this chart, so nothing was kept",
+        ja "入手したファイルにこの譜面がなく、保存しませんでした";
+    pub FETCH_FAILED =
+        ko "받지 못했어요. 네트워크를 확인해 주세요",
+        en "Could not get it. Check the network",
+        ja "入手できませんでした。ネットワークを確認してください";
+    pub FETCH_CANCELLED =
+        ko "받기를 취소했어요",
+        en "Cancelled",
+        ja "入手を中止しました";
+    pub FETCH_BUSY =
+        ko "다른 곡을 받거나 넣는 중이에요. 끝난 뒤 다시 해 주세요",
+        en "Another song is being added. Try again after it",
+        ja "ほかの曲を追加中です。終わってからもう一度どうぞ";
     pub FILTER_UNPLAYED =
         ko "미플레이만",
         en "Unplayed only",

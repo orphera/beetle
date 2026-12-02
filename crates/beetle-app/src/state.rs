@@ -348,6 +348,8 @@ pub struct AppState {
     pub last_library_mtime: Option<std::time::SystemTime>,
     /// Songs dropped on the window being added (see `install.rs`).
     pub installs: crate::install::Installs,
+    /// Getting a table entry the library lacks (N3).
+    pub fetches: crate::fetch_missing::Fetches,
     /// The folder picker is open; it answers with the folder to link, or `None`.
     pub folder_pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     /// The Song Folders list (Settings) is open.

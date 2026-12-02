@@ -97,7 +97,8 @@ pub fn handle_song_select_input(
     }
 
     // A song being added waits for an answer.
-    if crate::install::question_key(state, code) {
+    if crate::install::question_key(state, code) || crate::fetch_missing::question_key(state, code)
+    {
         return;
     }
 
@@ -202,7 +203,11 @@ pub fn handle_song_select_input(
         }
         KeyCode::Enter | KeyCode::Space => activate_selected(state),
         KeyCode::F5 => rescan(state),
-        KeyCode::KeyM => crate::song_menu::open(state),
+        KeyCode::KeyM => {
+            if !crate::fetch_missing::activate(state) {
+                crate::song_menu::open(state);
+            }
+        }
         _ => {
             if let Some(t) = text {
                 if t == "/" {
@@ -478,6 +483,10 @@ pub fn cycle_folder(state: &mut AppState, forward: bool) {
 
 /// ENTER or a click on the selected row: a folder opens, a song plays.
 pub fn activate_selected(state: &mut AppState) {
+    // A table entry the library lacks: look for where to get it (N3).
+    if crate::fetch_missing::activate(state) {
+        return;
+    }
     let on_course = matches!(
         state.entries.get(state.selected_entry),
         Some(ListEntry::Course { .. })

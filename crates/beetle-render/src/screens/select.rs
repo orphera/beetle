@@ -2912,10 +2912,12 @@ fn footer(
     // Only the keys a player needs here; the rest are in the help overlay (?).
     // ENTER opens a folder row and plays a song row; BKSP goes up when not at the root.
     let on_folder = matches!(f.rows.get(f.selected), Some(SelectRow::Folder { .. }));
-    // A table entry the library lacks has nothing to open or play.
+    // A table entry the library lacks is fetched (N3).
     let on_missing = matches!(f.rows.get(f.selected), Some(SelectRow::Missing { .. }));
     let mut hints: Vec<widgets::Hint> = vec![("↑↓", strings::FOOTER_MOVE(), None)];
-    if !on_missing {
+    if on_missing {
+        hints.push(("ENTER", strings::FOOTER_FETCH(), Some(HitId::Play)));
+    } else {
         hints.push((
             "ENTER",
             if on_folder {

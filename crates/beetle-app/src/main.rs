@@ -13,6 +13,7 @@ mod folders;
 mod frame_stats;
 mod gameplay;
 
+mod fetch_missing;
 mod gpu_ui;
 mod handlers;
 mod hid;
@@ -405,6 +406,7 @@ impl ApplicationHandler for BeetleApp {
             wheel_carry: 0.0,
             last_library_mtime: None,
             installs: Default::default(),
+            fetches: Default::default(),
             folder_pick: None,
             song_folders: None,
             linked_folders: 0,
@@ -505,6 +507,7 @@ impl ApplicationHandler for BeetleApp {
             open_dropped_file(state, &path);
         }
         install::poll(state);
+        fetch_missing::poll(state);
 
         // Set by each branch that already wakes on its own frame-rate timer,
         // so the menu backdrop drift below does not change that cadence.
@@ -772,7 +775,7 @@ impl ApplicationHandler for BeetleApp {
         }
         // Songs being added: the worker's progress and its end need a look
         // even on a screen that sleeps until input (the title).
-        if state.installs.busy() && !timed {
+        if (state.installs.busy() || state.fetches.busy()) && !timed {
             timed = true;
             event_loop.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(100)));
         }
