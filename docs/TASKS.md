@@ -46,7 +46,7 @@
 - [x] **N1a** 7z(LZMA/LZMA2) 풀기: Ginger Rush(`direct/<md5>`)가 주는 파일이 모두 7z라 N1의 첫 받는 곳에 필요. 크레이트 후보 비교와 크기 측정(B15와 겹침)
   - 2026-12-02 끝: `archive::extract_seven_zip_archive`(`sevenz-rust2`, 기본 기능 끔). 7z는 7-Zip 없이 풀림, RAR만 7-Zip. 증가 `beetle-app` 약 135KB·`bpm` 약 136KB. 650MB BMS 7z를 7-Zip과 해시까지 같게 풂(ADR-027 갱신)
 - [ ] **N1** 받기 로직(직접 링크, IR 페이지 링크, 해시 확인, 보관)을 `bms-package-manager`의 한 진입점으로 모으고 보고 구조체를 돌려주게 하기. `bpm`·`bpm-gui`도 같은 함수를 부름 ← 다음
-  - 2026-12-02 진입점 `bms_package_manager::fetch`: `find_links`(Ginger Rush `direct/<md5>` → 표의 차분 팩 → 고르면 IR, 브라우저로만 열 링크 따로)와 `fetch_link`(파일로 흘려 받기 1GB까지, 해시 맞을 때만 보관, 빠진 키음 수 보고). `bpm table fetch`는 기본으로 Ginger Rush를 먼저 묻고(`--no-ginger`로 끔, `--ir`로 IR 추가), `bpm-gui`는 "온라인에서 찾아 받기" 한 버튼. 조회는 실제 서버로 확인(Satellite 1~3번 모두 Ginger Rush에 있음). 실제로 받아 넣는 것은 아직 확인 전
+  - 2026-12-02 진입점 `bms_package_manager::fetch`: `find_links`(Ginger Rush `direct/<md5>` → 표의 차분 팩 → 고르면 IR, 브라우저로만 열 링크 따로)와 `fetch_link`(파일로 흘려 받기 1GB까지, 해시 맞을 때만 보관, 빠진 키음 수 보고). `bpm table fetch`는 기본으로 Ginger Rush를 먼저 묻고(`--no-ginger`로 끔, `--ir`로 IR 추가), `bpm-gui`는 "온라인에서 찾아 받기" 한 버튼. 조회는 실제 서버로 확인(Satellite 1~3번 모두 Ginger Rush에 있음). 2026-12-03 실제 받기 확인: Satellite 1번(Ginger Rush 7z 32MB) → 해시 맞는 채보 1개, 파일 1244개, 빠진 키음 없음
 - [ ] **N2** 선곡 필터 줄에 "없는 곡 포함": 켜면 난이도표 폴더에 가지지 않은 곡이 흐린 행으로 섞여 보임("없음" / "본체 필요")
 - [ ] **N3** 없는 곡 행의 곡 메뉴: "받기"(받기 전에 링크 목록을 보여 주고 확인, 워커에서 받기, 진행 토스트, 해시 확인, 다시 읽고 커서 이동), "본체 페이지 열기"(브라우저)
 - [ ] **N4** "본체 필요" 곡: 본체 폴더를 골라 차분을 그 폴더에 넣기(`--into`와 같은 규칙)
