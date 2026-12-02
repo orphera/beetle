@@ -22,6 +22,4 @@ default = ["bga-enhanced"]
 bga-enhanced = ["beetle-render/bga-enhanced"]
 
 [dev-dependencies]
-# Real-disc tests check what the reader DLL gives against the disc itself.
-cs-disc = { workspace = true }
 hound = { workspace = true }

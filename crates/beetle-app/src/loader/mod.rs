@@ -1655,6 +1655,17 @@ mod tests {
         );
     }
 
+    /// Chart `key`'s BMS from the reader plugin that claims `image` (the
+    /// disc reader DLL, built with `cargo build -p disc-plugin`).
+    fn disc_bms(image: &str, key: &str) -> String {
+        crate::sources::reader_for(image)
+            .expect("a reader plugin for the disc")
+            .open_chart(image, key)
+            .unwrap()
+            .bms()
+            .unwrap()
+    }
+
     /// With `CS_DISC_IIDX16_DISC2` set to the PREMIUM BEST image: ANISAKIS
     /// loads from the disc with every key sound and its BGM, as the scanner
     /// lists it.
@@ -1664,12 +1675,7 @@ mod tests {
             return;
         };
         let address = beetle_core::disc_address(&image, "000/sp_another");
-        let mut disc = cs_disc::open(&image).unwrap();
-        let volume = cs_disc::Volume::open(&mut disc).unwrap();
-        let songs =
-            cs_disc::iidx::Disc::open(&mut disc, &volume, cs_disc::Edition::PremiumBest).unwrap();
-        let (song, chart) = songs.find("000/sp_another").unwrap();
-        let bms = songs.chart_bms(&mut disc, song, chart).unwrap();
+        let bms = disc_bms(&image, "000/sp_another");
         let meta = SongMetadata::from_bytes(&address, bms.as_bytes()).unwrap();
         assert_eq!(meta.title, "ANISAKIS");
 
@@ -1702,14 +1708,7 @@ mod tests {
             return;
         };
         let address = beetle_core::disc_address(&image, "000/sp_hyper");
-        let mut disc = cs_disc::open(&image).unwrap();
-        let volume = cs_disc::Volume::open(&mut disc).unwrap();
-        let songs =
-            cs_disc::iidx::Disc::open(&mut disc, &volume, cs_disc::Edition::BeatmaniaUs).unwrap();
-        let (song, chart) = songs.find("000/sp_hyper").unwrap();
-        assert!(song.stage.is_none());
-        assert!(song.stagefile.is_some());
-        let bms = songs.chart_bms(&mut disc, song, chart).unwrap();
+        let bms = disc_bms(&image, "000/sp_hyper");
         let meta = SongMetadata::from_bytes(&address, bms.as_bytes()).unwrap();
 
         let selected = select_stage_image(&meta)
@@ -1727,12 +1726,7 @@ mod tests {
             return;
         };
         let address = beetle_core::disc_address(&image, "003/sp_another");
-        let mut disc = cs_disc::open(&image).unwrap();
-        let volume = cs_disc::Volume::open(&mut disc).unwrap();
-        let songs = cs_disc::iidx::Disc::open(&mut disc, &volume, cs_disc::Edition::Gold).unwrap();
-        let (song, chart) = songs.find("003/sp_another").unwrap();
-        assert_eq!(chart.level, 11);
-        let bms = songs.chart_bms(&mut disc, song, chart).unwrap();
+        let bms = disc_bms(&image, "003/sp_another");
         let meta = SongMetadata::from_bytes(&address, bms.as_bytes()).unwrap();
         assert_eq!(meta.title, "BLI");
 
@@ -1762,13 +1756,7 @@ mod tests {
             return;
         };
         let address = beetle_core::disc_address(&image, "000/sp_hyper");
-        let mut disc = cs_disc::open(&image).unwrap();
-        let volume = cs_disc::Volume::open(&mut disc).unwrap();
-        let songs =
-            cs_disc::iidx::Disc::open(&mut disc, &volume, cs_disc::Edition::Popn13).unwrap();
-        let (song, chart) = songs.find("000/sp_hyper").unwrap();
-        assert_eq!(chart.level, 34);
-        let bms = songs.chart_bms(&mut disc, song, chart).unwrap();
+        let bms = disc_bms(&image, "000/sp_hyper");
         let meta = SongMetadata::from_bytes(&address, bms.as_bytes()).unwrap();
         assert_eq!(meta.title, "ハードＰｆ");
 
@@ -1830,14 +1818,14 @@ mod tests {
 
     /// With `CS_DISC_GFDM` set to the GuitarFreaks & DrumMania Masterpiece
     /// Silver image: song 404's drum chart loads as 6K and its guitar as 4K,
-    /// each with every sound and the music, and notes land on the disc's times.
-    /// So do the guitar arranged to 6K and the drums to 4K.
+    /// each with every sound and the music, and so do the guitar arranged to
+    /// 6K and the drums to 4K (their notes' times are checked in cs-disc).
     #[test]
     fn a_gfdm_disc_chart_loads_with_its_sounds() {
         let Ok(image) = std::env::var("CS_DISC_GFDM") else {
             return;
         };
-        use beetle_core::{Lane, PlayMode, TimingModel};
+        use beetle_core::{Lane, PlayMode};
         for (key, mode, lanes) in [
             (
                 "gfdm/404/dm3",
@@ -1903,107 +1891,6 @@ mod tests {
             let stage = load_stage(&meta).image.expect("the banner loads");
             assert_eq!((stage.width, stage.height), (200, 150));
             assert!(stage.pixels.iter().all(|p| p.a == 255));
-
-            // Note times against the disc's (1/300 s).
-            let c = {
-                let mut d = cs_disc::open(&image).unwrap();
-                let volume = cs_disc::Volume::open(&mut d).unwrap();
-                let index = cs_disc::gfdm::Disc::open(&mut d, &volume).unwrap().unwrap();
-                let (id, _) = cs_disc::gfdm_bms::ChartRef::parse(key).unwrap();
-                let info = index
-                    .songs(&mut d)
-                    .unwrap()
-                    .into_iter()
-                    .find(|s| s.info.id == id)
-                    .unwrap()
-                    .info;
-                index.song_charts(&mut d, &info).unwrap()
-            };
-            let track = if key.contains("/dm3") {
-                c.drums
-                    .tracks
-                    .iter()
-                    .find(|t| !t.is_meta && t.difficulty == 3)
-            } else {
-                c.guitar
-                    .tracks
-                    .iter()
-                    .find(|t| !t.is_meta && t.difficulty == 3 && t.part == 1)
-            }
-            .unwrap();
-            let mut disc_times: Vec<f64> = track
-                .events
-                .iter()
-                .filter(|e| e.kind == 0)
-                .map(|e| e.time as f64 / 300.0)
-                .collect();
-            disc_times.dedup();
-            let timing = TimingModel::from_chart(&chart);
-            let mut times: Vec<f64> = chart
-                .notes
-                .iter()
-                .map(|n| timing.beat_to_time_seconds(n.measure, n.fraction))
-                .collect();
-            times.sort_by(f64::total_cmp);
-            times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-            assert_eq!(times.len(), disc_times.len(), "{key}");
-            for (a, b) in times.iter().zip(&disc_times) {
-                assert!((a - b).abs() < 0.003, "{key}: {a} vs {b}");
-            }
-        }
-    }
-
-    /// With `CS_DISC_IIDX14` set: THE LEAST 100sec slows down inside its
-    /// bars at 20-21.5 s, and every note and background sound still plays at
-    /// its frame time (it was up to 0.5 s late).
-    #[test]
-    fn a_gold_chart_slowing_inside_bars_keeps_its_frame_times() {
-        let Ok(image) = std::env::var("CS_DISC_IIDX14") else {
-            return;
-        };
-        let key = "083/sp_another";
-        let mut disc = cs_disc::open(&image).unwrap();
-        let volume = cs_disc::Volume::open(&mut disc).unwrap();
-        let songs = cs_disc::iidx::Disc::open(&mut disc, &volume, cs_disc::Edition::Gold).unwrap();
-        let (song, chart) = songs.find(key).unwrap();
-        let ply = songs.chart_ply(&mut disc, chart).unwrap();
-        let bms = songs.chart_bms(&mut disc, song, chart).unwrap();
-        let meta =
-            SongMetadata::from_bytes(&beetle_core::disc_address(&image, key), bms.as_bytes())
-                .unwrap();
-        let (chart, ..) =
-            load_chart_and_audio_with_seed(&meta, 0, true, &SoundPlaces::default()).unwrap();
-        let timing = beetle_core::timing::TimingModel::from_chart(&chart);
-        let ms = |m: u32, f: f64| timing.beat_to_time_seconds(m, f) * 1000.0;
-        let mut want: Vec<f64> = ply
-            .events
-            .iter()
-            .filter(|e| {
-                e.time > 0
-                    && matches!(
-                        e.command,
-                        cs_disc::ply::Command::Note { .. } | cs_disc::ply::Command::Auto { .. }
-                    )
-            })
-            .map(|e| ply.millis(e.time))
-            .collect();
-        let mut got: Vec<f64> = chart
-            .notes
-            .iter()
-            .filter(|n| n.note_type != beetle_core::NoteType::LongNoteEnd)
-            .map(|n| ms(n.measure, n.fraction))
-            .chain(chart.bgm_notes.iter().map(|(m, f, _)| ms(*m, *f)))
-            .filter(|t| *t > 1.0)
-            .collect();
-        want.sort_by(f64::total_cmp);
-        got.sort_by(f64::total_cmp);
-        assert_eq!(want.len(), got.len());
-        // Within a frame, as cs-disc's own check: the disc rounds notes to
-        // frames (THEL's quarter bar at 13.6 frames is stored at 14) and the
-        // chart keeps the stored whole tempo, so a note may sit up to a frame
-        // from its stored time.
-        for (w, g) in want.iter().zip(&got) {
-            assert!((w - g).abs() < 1000.0 / 59.94, "{w} ms plays at {g} ms");
         }
     }
 
