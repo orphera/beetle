@@ -10,6 +10,7 @@ mod devtools;
 mod file_assoc;
 mod filters;
 mod folders;
+mod frame_stats;
 mod gameplay;
 
 mod gpu_ui;
@@ -949,6 +950,7 @@ impl ApplicationHandler for BeetleApp {
                 }
                 match state.screen {
                     AppScreen::Gameplay => {
+                        let tick_started = std::time::Instant::now();
                         // Every key that arrived so far is judged before the
                         // tick below can count its note as missed.
                         drain_lane_events(state);
@@ -986,6 +988,7 @@ impl ApplicationHandler for BeetleApp {
                         if let Some(audio) = &state.audio_engine {
                             audio.get_visual_levels(&mut visual_levels);
                         }
+                        frame_stats::add(frame_stats::Phase::Tick, tick_started.elapsed());
                         present::gameplay(state, size, audio_time, &visual_levels);
                         if state.gameplay_end.is_some() {
                             // The banner animates and times out on its own.

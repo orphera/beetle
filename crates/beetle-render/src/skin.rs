@@ -1,7 +1,9 @@
 use beetle_core::{Lane, PlayMode};
 
-/// Straight-alpha RGBA8 color.
+/// Straight-alpha RGBA8 color. Laid out as its four bytes, so a row of
+/// pixels is RGBA8 data as it is (`ImageBuffer::as_rgba8`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
 pub struct ColorRgba {
     pub r: u8,
     pub g: u8,

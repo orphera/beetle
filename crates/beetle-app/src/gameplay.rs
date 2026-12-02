@@ -802,7 +802,9 @@ pub fn tick_gameplay(state: &mut AppState, audio_time: f64) -> GameplayTickResul
     }
 
     // 3. Advance video frame for BGA
-    state.update_video_bga(audio_time);
+    crate::frame_stats::time(crate::frame_stats::Phase::Video, || {
+        state.update_video_bga(audio_time)
+    });
 
     // 4. Check Stage Failure (Hard / Hazard gauge depleted to 0). The gauge
     // is sampled here too, so the trend graph ends at the failure point.

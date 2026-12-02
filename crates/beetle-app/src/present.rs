@@ -178,7 +178,12 @@ fn show_loading_backdrop(state: &mut AppState, song: Option<(ChartId, u64)>, now
 fn finish(state: &mut AppState) {
     #[cfg(debug_assertions)]
     let started = (state.screen == AppScreen::Gameplay).then(Instant::now);
+    let gameplay = state.screen == AppScreen::Gameplay;
+    let submit_started = Instant::now();
     state.gpu_ui.ui.current().end(&mut state.d3d11);
+    if gameplay {
+        crate::frame_stats::add(crate::frame_stats::Phase::Submit, submit_started.elapsed());
+    }
     #[cfg(debug_assertions)]
     if let Some(started) = started {
         record_gameplay_render(started.elapsed());
@@ -208,7 +213,15 @@ fn finish(state: &mut AppState) {
             state.should_exit_app = true;
         }
     }
+    let present_started = Instant::now();
     state.d3d11.end_frame();
+    if gameplay {
+        crate::frame_stats::add(
+            crate::frame_stats::Phase::Present,
+            present_started.elapsed(),
+        );
+        crate::frame_stats::frame_end();
+    }
 }
 
 /// The layers above a frame, drawn last: the screen-change transition (a
@@ -283,6 +296,7 @@ pub fn gameplay(
     audio_time: f64,
     visual_levels: &[f32; 16],
 ) {
+    let upload_started = Instant::now();
     // BGA not visible (option off, or track BGA at 0%): no texture lookups or
     // uploads at all.
     let bga = state.bga_visible().then(|| {
@@ -313,6 +327,8 @@ pub fn gameplay(
                 true,
             )
         });
+    crate::frame_stats::add(crate::frame_stats::Phase::Upload, upload_started.elapsed());
+    let draw_started = Instant::now();
     // The stage image the loading screen showed, for the empty HUD column.
     let jacket = stage_texture(state, state.active_picture_key);
     state.view.clean_expired_hit_bursts(audio_time);
@@ -383,6 +399,7 @@ pub fn gameplay(
     // The Loading -> Gameplay reveal: drawn over this frame only. Gameplay
     // time, READY and judgement were already advanced above.
     overlays(state, false);
+    crate::frame_stats::add(crate::frame_stats::Phase::Draw, draw_started.elapsed());
     finish(state);
 }
 

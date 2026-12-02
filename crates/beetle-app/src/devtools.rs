@@ -36,6 +36,8 @@
 //! - `BEETLE_LANG=ko|en|ja`: the UI language for this run only (not saved).
 //! - `BEETLE_DEV_DROP=<path>;<path>...`: adds these as if they were dropped on
 //!   the window at startup (see `install.rs`).
+//! - `BEETLE_FRAME_STATS=1`: every 5 s of gameplay, frame times by phase
+//!   (`frame_stats.rs`); release builds too.
 //!
 //! Nothing here runs unless the variables are set.
 

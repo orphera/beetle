@@ -41,6 +41,17 @@ impl ImageBuffer {
         }
     }
 
+    /// The pixels as RGBA8 bytes, without copying them.
+    pub fn as_rgba8(&self) -> &[u8] {
+        const _: () = assert!(std::mem::size_of::<ColorRgba>() == 4);
+        const _: () = assert!(std::mem::align_of::<ColorRgba>() == 1);
+        // SAFETY: `ColorRgba` is `repr(C)`: four `u8` fields, size 4, align 1,
+        // no padding, so the pixels are `4 * len` initialized bytes.
+        unsafe {
+            std::slice::from_raw_parts(self.pixels.as_ptr().cast::<u8>(), self.pixels.len() * 4)
+        }
+    }
+
     /// Loads and decodes an image file from disk (BMP, or PNG/JPEG if bga-enhanced feature is enabled).
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Option<Self> {
         let data = fs::read(path).ok()?;

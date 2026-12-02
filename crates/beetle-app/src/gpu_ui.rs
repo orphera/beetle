@@ -99,6 +99,27 @@ fn premultiplied_into(img: &ImageBuffer, color_key_black: bool, out: &mut Vec<u8
     }
 }
 
+/// An opaque frame's premultiplied pixels: the frame's own bytes, or with
+/// `color_key_black` a copy in `scratch` whose black pixels are transparent.
+fn opaque_pixels<'a>(
+    img: &'a ImageBuffer,
+    color_key_black: bool,
+    scratch: &'a mut Vec<u8>,
+) -> &'a [u8] {
+    let bytes = img.as_rgba8();
+    if !color_key_black {
+        return bytes;
+    }
+    scratch.clear();
+    scratch.extend_from_slice(bytes);
+    for p in scratch.chunks_exact_mut(4) {
+        if p[0] == 0 && p[1] == 0 && p[2] == 0 {
+            p[3] = 0;
+        }
+    }
+    scratch
+}
+
 impl GpuUi {
     pub fn new(scale: f32) -> Self {
         Self {
@@ -133,6 +154,11 @@ impl GpuUi {
 
     /// Returns the texture for a video BGA, re-uploading only when the
     /// decoder produced a new frame (`serial` changed).
+    /// The texture for a video frame. Video frames are opaque (both decoders
+    /// write alpha 255), so they are premultiplied as they are: an unkeyed
+    /// frame uploads its pixels without converting them (B37: converting
+    /// every frame took 2-4 ms of the render thread), a keyed one only clears
+    /// its black pixels.
     pub fn video(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -141,32 +167,33 @@ impl GpuUi {
         frame: &ImageBuffer,
         serial: u64,
     ) -> Option<SizedTexture> {
-        if let Some(v) = self.videos.get(&(id, keyed)) {
-            if v.tex.width == frame.width && v.tex.height == frame.height {
-                let tex = v.tex;
-                let changed = v.serial != serial;
-                if changed {
-                    let started = Instant::now();
-                    premultiplied_into(frame, keyed, &mut self.video_pixels);
-                    let convert = started.elapsed();
-                    let started = Instant::now();
-                    backend.update_texture(tex.id, frame.width, frame.height, &self.video_pixels);
-                    self.video_stats.record(convert, started.elapsed());
-                    if let Some(v) = self.videos.get_mut(&(id, keyed)) {
-                        v.serial = serial;
-                    }
+        let existing = self
+            .videos
+            .get(&(id, keyed))
+            .filter(|v| v.tex.width == frame.width && v.tex.height == frame.height)
+            .map(|v| (v.tex, v.serial));
+        if let Some((tex, shown)) = existing {
+            if shown != serial {
+                let started = Instant::now();
+                let pixels = opaque_pixels(frame, keyed, &mut self.video_pixels);
+                let convert = started.elapsed();
+                let started = Instant::now();
+                backend.update_texture(tex.id, frame.width, frame.height, pixels);
+                self.video_stats.record(convert, started.elapsed());
+                if let Some(v) = self.videos.get_mut(&(id, keyed)) {
+                    v.serial = serial;
                 }
-                return Some(tex);
             }
+            return Some(tex);
         }
         if let Some(v) = self.videos.remove(&(id, keyed)) {
             backend.destroy_texture(v.tex.id);
         }
         let started = Instant::now();
-        premultiplied_into(frame, keyed, &mut self.video_pixels);
+        let pixels = opaque_pixels(frame, keyed, &mut self.video_pixels);
         let convert = started.elapsed();
         let started = Instant::now();
-        let tex_id = backend.create_texture(frame.width, frame.height, &self.video_pixels)?;
+        let tex_id = backend.create_texture(frame.width, frame.height, pixels)?;
         self.video_stats.record(convert, started.elapsed());
         let tex = SizedTexture {
             id: tex_id,
@@ -298,14 +325,21 @@ mod tests {
     }
 
     #[test]
-    fn video_pixel_buffer_reuses_its_allocation() {
-        let img = ImageBuffer::new(16, 8, ColorRgba::new(200, 100, 50, 128));
-        let mut pixels = Vec::new();
-        premultiplied_into(&img, false, &mut pixels);
-        let capacity = pixels.capacity();
-        premultiplied_into(&img, true, &mut pixels);
-        assert_eq!(pixels.len(), img.pixels.len() * 4);
-        assert_eq!(pixels.capacity(), capacity);
-        assert_eq!(&pixels[..4], &[100, 50, 25, 128]);
+    fn an_opaque_video_frame_uploads_as_premultiplied_without_a_copy() {
+        let mut img = ImageBuffer::new(4, 2, ColorRgba::new(200, 100, 50, 255));
+        img.pixels[0] = ColorRgba::new(0, 0, 0, 255);
+        img.pixels[1] = ColorRgba::new(1, 0, 0, 255);
+        let mut scratch = Vec::new();
+        for keyed in [false, true] {
+            let got = opaque_pixels(&img, keyed, &mut scratch).to_vec();
+            assert_eq!(got, premultiplied(&img, keyed), "keyed={keyed}");
+        }
+        // Unkeyed, the frame's own pixels; keyed, the scratch buffer reused.
+        let plain = opaque_pixels(&img, false, &mut scratch);
+        assert_eq!(plain.as_ptr(), img.pixels.as_ptr().cast::<u8>());
+        let capacity = scratch.capacity();
+        opaque_pixels(&img, true, &mut scratch);
+        assert_eq!(scratch.capacity(), capacity);
+        assert_eq!(&scratch[..8], &[0, 0, 0, 0, 1, 0, 0, 255]);
     }
 }
