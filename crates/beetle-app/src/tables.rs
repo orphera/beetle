@@ -1,6 +1,7 @@
 //! Difficulty tables for the song list: reading `tables/` (put there by
 //! `bpm table`) and matching them to the songs.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -63,21 +64,27 @@ fn disc_dan_tables(songs: &[SongMetadata]) -> Vec<DifficultyTable> {
             }
         }
     }
+    // One index of the library by address for every course chart (a
+    // course's charts were found by scanning the whole library each, about
+    // 7 s at startup with every disc; B4).
+    let by_address: HashMap<&str, &SongMetadata> =
+        songs.iter().map(|s| (s.file_path.as_str(), s)).collect();
     let mut tables: Vec<_> = images
         .into_iter()
-        .filter_map(|image| disc_dan_table(image, songs))
+        .filter_map(|image| disc_dan_table(image, &by_address))
         .collect();
     tables.sort_by_key(|(order, _)| *order);
     tables.into_iter().map(|(_, table)| table).collect()
 }
 
-fn disc_dan_table(image: &str, songs: &[SongMetadata]) -> Option<(u32, DifficultyTable)> {
+fn disc_dan_table(
+    image: &str,
+    by_address: &HashMap<&str, &SongMetadata>,
+) -> Option<(u32, DifficultyTable)> {
     let mut disc = crate::sources::reader_for(image)?.open(image).ok()?;
     let table = disc.courses()?;
     let chart_of = |key: &String| {
-        let found = songs
-            .iter()
-            .find(|s| s.file_path == disc_address(image, key))?;
+        let found = by_address.get(disc_address(image, key).as_str())?;
         Some(CourseChart {
             md5: Some(found.md5),
             sha256: Some(found.id),
