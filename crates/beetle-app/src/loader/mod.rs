@@ -1998,8 +1998,12 @@ mod tests {
         want.sort_by(f64::total_cmp);
         got.sort_by(f64::total_cmp);
         assert_eq!(want.len(), got.len());
+        // Within a frame, as cs-disc's own check: the disc rounds notes to
+        // frames (THEL's quarter bar at 13.6 frames is stored at 14) and the
+        // chart keeps the stored whole tempo, so a note may sit up to a frame
+        // from its stored time.
         for (w, g) in want.iter().zip(&got) {
-            assert!((w - g).abs() < 15.0, "{w} ms plays at {g} ms");
+            assert!((w - g).abs() < 1000.0 / 59.94, "{w} ms plays at {g} ms");
         }
     }
 
