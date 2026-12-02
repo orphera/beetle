@@ -9,6 +9,8 @@
 
 pub mod drive;
 pub mod gfdm;
+pub mod plugin;
+pub mod wire;
 
 use std::collections::HashMap;
 
@@ -39,7 +41,7 @@ pub trait DiscReader: Send + Sync {
 }
 
 /// A disc's songs.
-pub trait Disc {
+pub trait Disc: Send {
     /// Every chart on the disc, in the disc's order.
     fn charts(&mut self) -> Vec<ListedChart>;
 
@@ -66,7 +68,7 @@ pub struct ListedChart {
 }
 
 /// One chart, open to be played.
-pub trait DiscChart {
+pub trait DiscChart: Send {
     /// The chart as BMS text (as `ListedChart::bms`).
     fn bms(&mut self) -> Result<String, DiscError>;
 

@@ -11,9 +11,8 @@ beetle-render = { workspace = true }
 bms-package = { workspace = true }
 bms-package-manager = { workspace = true }
 chart-arrange = { workspace = true }
-# The disc reader the player is built with (`disc_reader`); the player
-# itself sees only `disc-api`.
-cs-disc = { workspace = true }
+# Game discs are read by a DLL (`disc_reader`, `disc-plugin`); the player
+# sees only `disc-api`.
 disc-api = { workspace = true }
 winit = { workspace = true }
 rtrb = { workspace = true }
@@ -23,4 +22,6 @@ default = ["bga-enhanced"]
 bga-enhanced = ["beetle-render/bga-enhanced"]
 
 [dev-dependencies]
+# Real-disc tests check what the reader DLL gives against the disc itself.
+cs-disc = { workspace = true }
 hound = { workspace = true }

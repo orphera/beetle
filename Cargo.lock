@@ -581,6 +581,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "disc-plugin"
+version = "0.1.0"
+dependencies = [
+ "cs-disc",
+ "disc-api",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

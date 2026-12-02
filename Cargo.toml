@@ -4,6 +4,7 @@ members = [
     "crates/chart-arrange",
     "crates/disc-api",
     "crates/cs-disc",
+    "crates/disc-plugin",
     "crates/mpeg-video",
     "crates/beetle-core",
     "crates/beetle-audio",
