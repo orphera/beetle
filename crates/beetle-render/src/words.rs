@@ -108,16 +108,16 @@ impl WordAtlas {
         let artist_y = small_y + SMALL_TITLE_BOX.1 + GAP;
         let title_region = title
             .filter(|w| fits(*w, TITLE_BOX))
-            .map(|w| region(atlas, base, x, y, w));
+            .map(|w| region(atlas, base, x, y, w, TITLE_BOX));
         let small_region = small_title
             .filter(|w| fits(*w, SMALL_TITLE_BOX))
-            .map(|w| region(atlas, base, x, small_y, w));
+            .map(|w| region(atlas, base, x, small_y, w, SMALL_TITLE_BOX));
         let artist_region = artist
             .filter(|w| fits(*w, ARTIST_BOX))
-            .map(|w| region(atlas, base, x, artist_y, w));
+            .map(|w| region(atlas, base, x, artist_y, w, ARTIST_BOX));
         let genre_region = genre
             .filter(|w| fits(*w, GENRE_BOX))
-            .map(|w| region(atlas, base, x, artist_y + ARTIST_BOX.1 + GAP, w));
+            .map(|w| region(atlas, base, x, artist_y + ARTIST_BOX.1 + GAP, w, GENRE_BOX));
         self.slots.insert(
             id,
             (
@@ -159,17 +159,50 @@ fn fits(word: Word, (max_w, max_h): (u32, u32)) -> bool {
         && word.coverage.len() == (word.width * word.height) as usize
 }
 
-/// Writes `word` at `(x, y)` of the page `base` lies on.
-fn region(atlas: &mut UiAtlas, base: AtlasRegion, x: u32, y: u32, word: Word) -> AtlasRegion {
-    let r = AtlasRegion {
+/// Writes `word` at `(x, y)` of the page `base` lies on, in a box of
+/// `bounds`, and returns where it is.
+fn region(
+    atlas: &mut UiAtlas,
+    base: AtlasRegion,
+    x: u32,
+    y: u32,
+    word: Word,
+    bounds: (u32, u32),
+) -> AtlasRegion {
+    let (w, h, coverage) = with_clear_edge(word, bounds);
+    atlas.write_alpha(
+        AtlasRegion {
+            page: base.page,
+            x: x as u16,
+            y: y as u16,
+            w: w as u16,
+            h: h as u16,
+        },
+        &coverage,
+    );
+    AtlasRegion {
         page: base.page,
         x: x as u16,
         y: y as u16,
         w: word.width as u16,
         h: word.height as u16,
-    };
-    atlas.write_alpha(r, word.coverage);
-    r
+    }
+}
+
+/// `word` with a clear column on its right and a clear row below it, inside
+/// its box (past the box's edge the atlas is never written, so it stays
+/// clear). A slot keeps the words it held before, and bilinear sampling at a
+/// word's edge reads the texel beyond: without this, a bigger word that was
+/// there showed as a bar or an underline (B51).
+fn with_clear_edge(word: Word, (box_w, box_h): (u32, u32)) -> (u32, u32, Vec<u8>) {
+    let w = (word.width + 1).min(box_w);
+    let h = (word.height + 1).min(box_h);
+    let mut out = vec![0u8; (w * h) as usize];
+    for (row, src) in word.coverage.chunks_exact(word.width as usize).enumerate() {
+        let at = row * w as usize;
+        out[at..at + word.width as usize].copy_from_slice(src);
+    }
+    (w, h, out)
 }
 
 #[cfg(test)]
@@ -180,6 +213,23 @@ mod tests {
     fn slots_fit_their_grid_and_do_not_overlap() {
         assert!(SLOT_W < PITCH_X && SLOT_H < PITCH_Y);
         assert_eq!(SLOTS, 90);
+    }
+
+    #[test]
+    fn a_word_is_written_with_a_clear_edge_inside_its_box() {
+        let ink = [9u8; 6];
+        let word = Word {
+            width: 3,
+            height: 2,
+            coverage: &ink,
+        };
+        let (w, h, out) = with_clear_edge(word, (10, 10));
+        assert_eq!((w, h), (4, 3));
+        assert_eq!(out, [9, 9, 9, 0, 9, 9, 9, 0, 0, 0, 0, 0]);
+        // A word as big as its box writes no more than the box.
+        let (w, h, out) = with_clear_edge(word, (3, 2));
+        assert_eq!((w, h), (3, 2));
+        assert_eq!(out, ink);
     }
 
     #[test]
