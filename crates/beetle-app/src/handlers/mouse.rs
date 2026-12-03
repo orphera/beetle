@@ -107,9 +107,7 @@ pub fn handle_right_press(state: &mut AppState) {
 pub fn handle_click(state: &mut AppState, id: HitId) {
     // The toast lies over every menu's own regions.
     if id == HitId::Toast {
-        if !crate::fetch_missing::toast_clicked(state) {
-            crate::install::toast_clicked(state);
-        }
+        crate::install::toast_clicked(state);
         return;
     }
     match state.screen {

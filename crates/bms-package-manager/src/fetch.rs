@@ -248,13 +248,18 @@ pub struct InstallReport {
 /// difference of a song in `known` goes in as a chart-only package that plays
 /// with that song's key sounds (`<id>.charts`, B20). Still only when one of
 /// its charts has the entry's hash.
+///
+/// Several fetches may download at once: the install itself holds `lock`, and
+/// opens the package manager at `packages_root` only then, so each install
+/// sees the ones before it.
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_and_install<C: DownloadProgressCallback>(
     client: &HttpClient,
     entry: &TableEntry,
     link: &FetchLink,
     scratch: &Path,
-    mgr: &mut crate::PackageManager,
+    packages_root: &Path,
+    lock: &std::sync::Mutex<()>,
     known: &[crate::same_song::KnownPlace],
     cancel: Option<&std::sync::atomic::AtomicBool>,
     progress: C,
@@ -293,7 +298,9 @@ pub fn fetch_and_install<C: DownloadProgressCallback>(
         known,
         ask: &mut add,
     };
-    report.added = match add_path_judged(mgr, &unpacked, &options, judge, cancel, |_| {}) {
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut mgr = crate::PackageManager::new(packages_root).map_err(|e| e.to_string())?;
+    report.added = match add_path_judged(&mut mgr, &unpacked, &options, judge, cancel, |_| {}) {
         Ok(added) => added,
         Err(crate::add::AddError::Cancelled(_)) => return Err("cancelled".to_string()),
         Err(e) => return Err(format!("cannot install: {e:?}")),

@@ -54,7 +54,22 @@ pub enum SelectRow<'a> {
         artist: &'a str,
         symbol: &'a str,
         level: &'a str,
+        /// Its fetch, while one runs.
+        fetch: Option<MissingFetch>,
     },
+}
+
+/// Where the fetch of a missing chart is, for its 없음 row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingFetch {
+    /// Looking for where to get it, or waiting for its question.
+    Finding,
+    /// Downloading: the percent done, when the size is known.
+    Fetching(Option<u8>),
+    /// Downloaded; installing as packages.
+    Installing,
+    /// Asked to stop.
+    Cancelling,
 }
 
 /// What the list and the detail panel show of a course.
@@ -304,6 +319,7 @@ pub fn draw_song_select(ui: &mut Ui, f: &SelectFrame) {
                     artist,
                     symbol,
                     level,
+                    ..
                 }),
                 _,
             ) => missing_panel(c, t, &sk, title, artist, symbol, level, detail, detail_s),
@@ -1015,11 +1031,14 @@ fn song_list(
                 artist,
                 symbol,
                 level,
+                fetch,
             } => {
                 if whole {
                     hs.add(view, HitId::ListRow(slot));
                 }
-                missing_row(c, t, sk, title, artist, symbol, level, row, on, hot, s);
+                missing_row(
+                    c, t, sk, title, artist, symbol, level, fetch, row, on, hot, s,
+                );
             }
             SelectRow::Group {
                 title,
@@ -1723,6 +1742,7 @@ fn missing_row(
     artist: &str,
     symbol: &str,
     level: &str,
+    fetch: Option<MissingFetch>,
     row: Rect,
     on: bool,
     hot: bool,
@@ -1732,11 +1752,52 @@ fn missing_row(
     c.nine(
         &sk.panel_sm,
         Rect::new(row.x + 6.0 * s, row.y + 10.0 * s, 4.0 * s, row.h - 20.0 * s),
-        theme::LINE,
+        if fetch.is_some() {
+            theme::CYAN
+        } else {
+            theme::LINE
+        },
     );
-    let tag = strings::MISSING_TAG();
-    let tag_st = caption(12.0, s).color(theme::MUTED);
+    let tag_text;
+    let tag: &str = match fetch {
+        None => strings::MISSING_TAG(),
+        Some(MissingFetch::Finding) => strings::FETCH_ROW_FINDING(),
+        Some(MissingFetch::Fetching(Some(share))) => {
+            tag_text = format!("{} {}%", strings::FETCH_ROW_GETTING(), share);
+            &tag_text
+        }
+        Some(MissingFetch::Fetching(None)) => strings::FETCH_ROW_GETTING(),
+        Some(MissingFetch::Installing) => strings::FETCH_ROW_INSTALLING(),
+        Some(MissingFetch::Cancelling) => strings::FETCH_ROW_CANCELLING(),
+    };
+    let tag_st = caption(12.0, s).color(if fetch.is_some() {
+        theme::CYAN
+    } else {
+        theme::MUTED
+    });
     let tag_w = t.measure(c, tag, &tag_st);
+    if let Some(f) = fetch {
+        // A thin bar along the row's foot: the share downloaded, full once
+        // it installs.
+        let share = match f {
+            MissingFetch::Fetching(Some(share)) => f32::from(share.min(100)) / 100.0,
+            MissingFetch::Installing => 1.0,
+            _ => 0.0,
+        };
+        let track = Rect::new(
+            row.x + 24.0 * s,
+            row.bottom() - 7.0 * s,
+            row.w - 48.0 * s,
+            3.0 * s,
+        );
+        c.fill_rect(track, theme::LINE);
+        if share > 0.0 {
+            c.fill_rect(
+                Rect::new(track.x, track.y, track.w * share, track.h),
+                theme::CYAN,
+            );
+        }
+    }
     let tx = row.x + 24.0 * s;
     let text_w = row.right() - tx - tag_w - 32.0 * s;
     let title_st = TextStyle::new(16.0 * s).bold().color(if on {

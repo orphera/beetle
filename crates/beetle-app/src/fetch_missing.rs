@@ -3,28 +3,31 @@
 //!
 //! ENTER, M or a right click on a 없음 row (없는 곡 포함, N2) looks for where
 //! it can be fetched (`bms_package_manager::fetch::find_links`: Ginger Rush by
-//! MD5, then the table's pack) on a worker thread, with a held toast. Then a
-//! question lists every link and where the pack will go, and offers 받기, the
-//! body page, or cancel. Nothing is downloaded before the player says 받기.
-//! The download runs on a worker (INV-5) with a progress toast that cancels
-//! on a click; the pack is installed only when one of its charts has the
-//! entry's hash (`fetch_and_install`): as packages, a difference of a song
-//! the library has as a chart-only package playing with that song's key
-//! sounds. Then the new packages are read in (N3a) and the cursor goes to the
-//! new song.
-
+//! MD5, then the table's pack; the pack first when the library has a song of
+//! that title) on a worker thread. Then a question lists every link and
+//! offers 받기, the body page, or cancel. Nothing is downloaded before the
+//! player says 받기. Several entries may be fetched at once, each on a worker
+//! (INV-5) and shown on its own row (찾는 중, 받는 중 and a bar, 설치 중);
+//! the same keys on a row being downloaded cancel it. One question is open
+//! at a time; the others wait. The pack is installed only when one of its
+//! charts has the entry's hash (`fetch_and_install`): as packages, a
+//! difference of a song the library has as a chart-only package playing with
+//! that song's key sounds, one install at a time (`install::PACKAGES`). Then
+//! only the new packages are read in (N3a) and the cursor goes to the new
+//! song.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use beetle_core::TableEntry;
+use beetle_render::MissingFetch;
 use beetle_render::{strings, ToastKind};
 use bms_package_manager::fetch::{self, FetchLink, InstallReport, LinkKind, Links};
-use bms_package_manager::{DownloadProgressCallback, HttpClient, PackageManager};
+use bms_package_manager::{DownloadProgressCallback, HttpClient};
 
 use crate::folders::ListEntry;
 use crate::state::{AppScreen, AppState};
-use crate::transition::{self, ToastLife};
+use crate::transition;
 
 enum Msg {
     Links(Links),
@@ -34,7 +37,12 @@ enum Msg {
 
 enum Phase {
     Finding,
-    Fetching { done: u64, total: Option<u64> },
+    /// Links found, waiting for the question to be asked (one at a time).
+    Found(Vec<FetchLink>),
+    Fetching {
+        done: u64,
+        total: Option<u64>,
+    },
 }
 
 struct Job {
@@ -152,15 +160,33 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The fetches of missing charts: several may run at once, each shown on its
+/// own 없음 row, and one question is open at a time.
 #[derive(Default)]
 pub struct Fetches {
-    job: Option<Job>,
+    jobs: Vec<Job>,
     pub question: Option<Question>,
 }
 
 impl Fetches {
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        !self.jobs.is_empty()
+    }
+
+    /// What the 없음 row of `entry` shows of its fetch, if one runs.
+    pub fn row_state(&self, entry: &TableEntry) -> Option<MissingFetch> {
+        let job = self.jobs.iter().find(|j| j.entry == *entry)?;
+        Some(match job.phase {
+            Phase::Finding | Phase::Found(_) => MissingFetch::Finding,
+            _ if job.cancel.load(Ordering::Relaxed) => MissingFetch::Cancelling,
+            Phase::Fetching { done, total } => match total {
+                Some(total) if total > 0 && done >= total => MissingFetch::Installing,
+                Some(total) if total > 0 => {
+                    MissingFetch::Fetching(Some((done * 100 / total) as u8))
+                }
+                _ => MissingFetch::Fetching(None),
+            },
+        })
     }
 }
 
@@ -184,17 +210,21 @@ fn selected_missing(state: &AppState) -> Option<(usize, usize)> {
 }
 
 /// ENTER, M or a right click on song select: on a 없음 row, starts looking
-/// for it and returns `true`; on any other row, `false`.
+/// for it, or cancels its download if one runs, and returns `true`; on any
+/// other row, `false`.
 pub fn activate(state: &mut AppState) -> bool {
     let Some((ti, ei)) = selected_missing(state) else {
         return false;
     };
-    if state.fetches.busy() || state.installs.busy() {
-        crate::menu_audio::play_ui(state, beetle_audio::UiSound::Toast);
-        transition::show_toast(state, ToastKind::Info, strings::FETCH_BUSY());
+    let entry = state.tables.tables()[ti].entries[ei].clone();
+    if let Some(job) = state.fetches.jobs.iter().find(|j| j.entry == entry) {
+        if matches!(job.phase, Phase::Fetching { .. }) {
+            job.cancel.store(true, Ordering::SeqCst);
+            transition::show_toast(state, ToastKind::Info, strings::INSTALL_CANCELLING());
+        }
+        state.window.request_redraw();
         return true;
     }
-    let entry = state.tables.tables()[ti].entries[ei].clone();
     let title = entry.title.clone();
     let diff_first = has_song(&state.songs, &entry.title);
     let (tx, rx) = channel();
@@ -207,7 +237,7 @@ pub fn activate(state: &mut AppState) -> bool {
         let links = fetch::find_links(&HttpClient::new(), &lookup, sources);
         let _ = tx.send(Msg::Links(links));
     });
-    state.fetches.job = Some(Job {
+    state.fetches.jobs.push(Job {
         rx,
         cancel: Arc::new(AtomicBool::new(false)),
         phase: Phase::Finding,
@@ -215,11 +245,11 @@ pub fn activate(state: &mut AppState) -> bool {
         entry,
         diff_first,
     });
-    show_progress(state);
+    state.window.request_redraw();
     true
 }
 
-/// Moves a running job along. Call every loop iteration.
+/// Moves the running jobs along. Call every loop iteration.
 pub fn poll(state: &mut AppState) {
     // A play, its loading and a library read wait, as installs do: the end
     // of a download reads the library again.
@@ -227,72 +257,67 @@ pub fn poll(state: &mut AppState) {
         state.screen,
         AppScreen::SongSelect | AppScreen::Title | AppScreen::Settings | AppScreen::KeyConfig
     ) && state.library_receiver.is_none();
-    if !menu {
+    if !menu || state.fetches.jobs.is_empty() {
         return;
     }
-    let Some(job) = &mut state.fetches.job else {
-        return;
-    };
-    let mut progressed = false;
-    loop {
-        match job.rx.try_recv() {
-            Ok(Msg::Links(links)) => {
-                let job = state.fetches.job.take().expect("a job");
-                state.toast = None;
-                state.fetches.question = Some(Question {
-                    title: job.title,
-                    entry: job.entry,
-                    links: links.fetch,
-                    diff_first: job.diff_first,
-                    row: 0,
-                });
-                state.window.request_redraw();
-                return;
-            }
-            Ok(Msg::Progress(done, total)) => {
-                job.phase = Phase::Fetching { done, total };
-                progressed = true;
-            }
-            Ok(Msg::Done(result)) => {
-                let job = state.fetches.job.take().expect("a job");
-                finish(state, job, result);
-                return;
-            }
-            Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Disconnected) => {
-                state.fetches.job = None;
-                transition::show_toast(state, ToastKind::Error, strings::FETCH_FAILED());
-                return;
+    let mut changed = false;
+    let mut done = None;
+    for (i, job) in state.fetches.jobs.iter_mut().enumerate() {
+        loop {
+            match job.rx.try_recv() {
+                Ok(Msg::Links(links)) => {
+                    job.phase = Phase::Found(links.fetch);
+                    changed = true;
+                }
+                Ok(Msg::Progress(d, total)) => {
+                    job.phase = Phase::Fetching { done: d, total };
+                    changed = true;
+                }
+                Ok(Msg::Done(result)) => {
+                    done = Some((i, result));
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    done = Some((i, Err("the worker stopped".to_string())));
+                    break;
+                }
             }
         }
-    }
-    if progressed {
-        show_progress(state);
-    }
-}
-
-/// The held toast of the running job.
-fn show_progress(state: &mut AppState) {
-    let Some(job) = &state.fetches.job else {
-        return;
-    };
-    let text = if job.cancel.load(Ordering::Relaxed) {
-        strings::INSTALL_CANCELLING().to_string()
-    } else {
-        match job.phase {
-            Phase::Finding => strings::fill(strings::FETCH_FINDING(), &[&job.title]),
-            Phase::Fetching { done, total } => {
-                let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0));
-                let amount = match total {
-                    Some(total) => format!("{} / {} MB", mb(done), mb(total)),
-                    None => format!("{} MB", mb(done)),
-                };
-                strings::fill(strings::FETCH_PROGRESS(), &[&job.title, &amount])
-            }
+        // One end at a time: it reads the library, and the next waits for it.
+        if done.is_some() {
+            break;
         }
-    };
-    transition::show_lasting_toast(state, ToastKind::Info, text, ToastLife::Held);
-    state.window.request_redraw();
+    }
+    if let Some((i, result)) = done {
+        let job = state.fetches.jobs.remove(i);
+        finish(state, job, result);
+        changed = true;
+    }
+    if state.fetches.question.is_none() {
+        if let Some(i) = state
+            .fetches
+            .jobs
+            .iter()
+            .position(|j| matches!(j.phase, Phase::Found(_)))
+        {
+            let job = state.fetches.jobs.remove(i);
+            let Phase::Found(links) = job.phase else {
+                unreachable!()
+            };
+            state.fetches.question = Some(Question {
+                title: job.title,
+                entry: job.entry,
+                links,
+                diff_first: job.diff_first,
+                row: 0,
+            });
+            changed = true;
+        }
+    }
+    if changed {
+        state.window.request_redraw();
+    }
 }
 
 /// Sends progress to the screen, a few times a second at most, and stops
@@ -326,15 +351,13 @@ fn start_fetch(state: &mut AppState, q: Question) {
     let known = crate::sound_sets::known(&state.songs, &state.song_places);
     std::thread::spawn(move || {
         let root = bms_package::installed::packages_root();
-        let mut mgr = match PackageManager::new(&root) {
-            Ok(mgr) => mgr,
-            Err(e) => {
-                let _ = tx.send(Msg::Done(Err(e.to_string())));
-                return;
-            }
-        };
         let client = HttpClient::new();
-        let scratch = std::env::temp_dir().join(format!("beetle-fetch-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let scratch = std::env::temp_dir().join(format!(
+            "beetle-fetch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut last = Err(String::new());
         for link in &links {
             let progress = Progress {
@@ -347,7 +370,8 @@ fn start_fetch(state: &mut AppState, q: Question) {
                 &entry,
                 link,
                 &scratch,
-                &mut mgr,
+                &root,
+                &crate::install::PACKAGES,
                 &known,
                 Some(&flag),
                 progress,
@@ -359,7 +383,7 @@ fn start_fetch(state: &mut AppState, q: Question) {
         }
         let _ = tx.send(Msg::Done(last));
     });
-    state.fetches.job = Some(Job {
+    state.fetches.jobs.push(Job {
         rx,
         cancel,
         phase: Phase::Fetching {
@@ -370,7 +394,7 @@ fn start_fetch(state: &mut AppState, q: Question) {
         entry: q.entry,
         diff_first: false,
     });
-    show_progress(state);
+    state.window.request_redraw();
 }
 
 /// What a finished download comes to: the new song read in and selected, or
@@ -412,16 +436,6 @@ fn finish(state: &mut AppState, job: Job, result: Result<InstallReport, String>)
             transition::show_toast(state, ToastKind::Error, strings::FETCH_FAILED());
         }
     }
-}
-
-/// A click on the toast while a job runs: cancels it. `false` when none runs.
-pub fn toast_clicked(state: &mut AppState) -> bool {
-    let Some(job) = &state.fetches.job else {
-        return false;
-    };
-    job.cancel.store(true, Ordering::SeqCst);
-    show_progress(state);
-    true
 }
 
 fn answer(state: &mut AppState, row: usize) {

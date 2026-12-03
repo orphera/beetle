@@ -589,10 +589,6 @@ table! {
         ko "받기",
         en "Get",
         ja "入手";
-    pub FETCH_FINDING =
-        ko "'{}' 받을 곳을 찾는 중...",
-        en "Looking for '{}'...",
-        ja "「{}」の入手先を探しています...";
     pub FETCH_ASK =
         ko "'{}'을(를) 받을까요?",
         en "Get '{}'?",
@@ -617,6 +613,22 @@ table! {
         ko "같은 제목의 곡이 있어서 차분부터 받아요",
         en "You have a song with this title, so the difference comes first",
         ja "同じ曲名の曲があるので、差分から入手します";
+    pub FETCH_ROW_FINDING =
+        ko "찾는 중",
+        en "Looking",
+        ja "検索中";
+    pub FETCH_ROW_GETTING =
+        ko "받는 중",
+        en "Getting",
+        ja "入手中";
+    pub FETCH_ROW_INSTALLING =
+        ko "설치 중",
+        en "Installing",
+        ja "インストール中";
+    pub FETCH_ROW_CANCELLING =
+        ko "취소 중",
+        en "Cancelling",
+        ja "キャンセル中";
     pub FETCH_AS_PACKAGE =
         ko "패키지로 설치해요. 이미 있는 곡의 차분은 그 곡의 키음으로 플레이해요",
         en "Installed as a package. A difference of a song you have plays with its key sounds",
@@ -629,10 +641,6 @@ table! {
         ko "본체 페이지 열기",
         en "Open the body page",
         ja "本体のページを開く";
-    pub FETCH_PROGRESS =
-        ko "'{}' 받는 중 {} (누르면 취소)",
-        en "Getting '{}' {} (click to cancel)",
-        ja "「{}」を入手中 {} (クリックで中止)";
     pub FETCH_DONE =
         ko "'{}'을(를) 받았어요",
         en "Got '{}'",
@@ -653,10 +661,6 @@ table! {
         ko "받기를 취소했어요",
         en "Cancelled",
         ja "入手を中止しました";
-    pub FETCH_BUSY =
-        ko "다른 곡을 받거나 넣는 중이에요. 끝난 뒤 다시 해 주세요",
-        en "Another song is being added. Try again after it",
-        ja "ほかの曲を追加中です。終わってからもう一度どうぞ";
     pub FILTER_UNPLAYED =
         ko "미플레이만",
         en "Unplayed only",

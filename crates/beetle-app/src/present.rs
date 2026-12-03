@@ -658,6 +658,7 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
                     artist: &e.artist,
                     symbol: &t.symbol,
                     level: &e.level,
+                    fetch: state.fetches.row_state(e),
                 }
             }
             crate::folders::ListEntry::Folder {

@@ -322,6 +322,10 @@ fn skip_reason(reason: &SkipReason) -> &'static str {
     }
 }
 
+/// Held while a worker changes the package store, so a dropped song and the
+/// fetches of missing charts (`fetch_missing`) install one at a time.
+pub(crate) static PACKAGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn spawn(path: PathBuf, known: Vec<KnownPlace>) -> Running {
     let name = path
         .file_name()
@@ -332,6 +336,7 @@ fn spawn(path: PathBuf, known: Vec<KnownPlace>) -> Running {
     let flag = cancel.clone();
     std::thread::spawn(move || {
         let root = bms_package::installed::packages_root();
+        let _held = PACKAGES.lock().unwrap_or_else(|e| e.into_inner());
         let mut mgr = match PackageManager::new(&root) {
             Ok(mgr) => mgr,
             Err(e) => {
