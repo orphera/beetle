@@ -263,29 +263,11 @@ pub fn poll(state: &mut AppState) {
     let mut changed = false;
     let mut done = None;
     for (i, job) in state.fetches.jobs.iter_mut().enumerate() {
-        loop {
-            match job.rx.try_recv() {
-                Ok(Msg::Links(links)) => {
-                    job.phase = Phase::Found(links.fetch);
-                    changed = true;
-                }
-                Ok(Msg::Progress(d, total)) => {
-                    job.phase = Phase::Fetching { done: d, total };
-                    changed = true;
-                }
-                Ok(Msg::Done(result)) => {
-                    done = Some((i, result));
-                    break;
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    done = Some((i, Err("the worker stopped".to_string())));
-                    break;
-                }
-            }
-        }
+        let (moved, end) = drain(job);
+        changed |= moved;
         // One end at a time: it reads the library, and the next waits for it.
-        if done.is_some() {
+        if let Some(result) = end {
+            done = Some((i, result));
             break;
         }
     }
@@ -317,6 +299,33 @@ pub fn poll(state: &mut AppState) {
     }
     if changed {
         state.window.request_redraw();
+    }
+}
+
+/// Takes what job's worker sent so far: whether its row changed, and its end
+/// once the download is over. The finder's channel closes after its links:
+/// that is not an end.
+fn drain(job: &mut Job) -> (bool, Option<Result<InstallReport, String>>) {
+    let mut changed = false;
+    loop {
+        match job.rx.try_recv() {
+            Ok(Msg::Links(links)) => {
+                job.phase = Phase::Found(links.fetch);
+                return (true, None);
+            }
+            Ok(Msg::Progress(d, total)) => {
+                job.phase = Phase::Fetching { done: d, total };
+                changed = true;
+            }
+            Ok(Msg::Done(result)) => return (true, Some(result)),
+            Err(TryRecvError::Empty) => return (changed, None),
+            Err(TryRecvError::Disconnected) if matches!(job.phase, Phase::Found(_)) => {
+                return (changed, None)
+            }
+            Err(TryRecvError::Disconnected) => {
+                return (true, Some(Err("the worker stopped".to_string())))
+            }
+        }
     }
 }
 
@@ -500,6 +509,39 @@ mod tests {
         );
         assert_eq!(short_url("https://stellabms.xyz/"), "stellabms.xyz");
         assert_eq!(percent_decode("a%2"), "a%2");
+    }
+
+    fn job(rx: Receiver<Msg>) -> Job {
+        Job {
+            rx,
+            cancel: Arc::new(AtomicBool::new(false)),
+            phase: Phase::Finding,
+            title: "T".into(),
+            entry: TableEntry::default(),
+            diff_first: false,
+        }
+    }
+
+    #[test]
+    fn a_finder_that_sent_its_links_and_ended_is_not_a_failure() {
+        let (tx, rx) = channel();
+        tx.send(Msg::Links(Links::default())).unwrap();
+        drop(tx);
+        let mut j = job(rx);
+        let (changed, end) = drain(&mut j);
+        assert!(changed && end.is_none());
+        assert!(matches!(j.phase, Phase::Found(_)));
+        // Polled again, the closed channel still ends nothing.
+        assert!(drain(&mut j).1.is_none());
+    }
+
+    #[test]
+    fn a_worker_gone_without_an_end_is_a_failure() {
+        let (tx, rx) = channel::<Msg>();
+        tx.send(Msg::Progress(1, Some(2))).unwrap();
+        drop(tx);
+        let mut j = job(rx);
+        assert!(matches!(drain(&mut j).1, Some(Err(_))));
     }
 
     #[test]
