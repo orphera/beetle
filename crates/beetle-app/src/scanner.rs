@@ -145,7 +145,9 @@ fn load_source_cache() -> Option<SourceCache> {
 }
 
 const SOURCE_CACHE_FORMAT: &str = "beetle-sources";
-const SOURCE_CACHE_VERSION: u64 = 4;
+/// 5: a Turbo package's atlas key sounds count as present (they were all
+/// counted missing), so every package copy is checked again.
+const SOURCE_CACHE_VERSION: u64 = 5;
 
 /// Reads `songs.sources`: `folders` maps each folder root to its
 /// fingerprint, `copies` holds one map per folder or package copy.

@@ -391,6 +391,8 @@ fn scan_package(source: &str, package: &InstalledPackage) -> Option<(Vec<Locatio
         .map(|e| e.path.clone())
         .filter(|p| is_chart_path(p))
         .collect();
+    // Key sounds in a Turbo package's sound atlas count as present.
+    let index = reader.entry_index();
     let mut locations = Vec::new();
     let mut skipped = 0;
     for path in charts {
@@ -410,7 +412,7 @@ fn scan_package(source: &str, package: &InstalledPackage) -> Option<(Vec<Locatio
         let base_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
         let missing_keys = names
             .iter()
-            .filter(|name| reader.find_entry_path(base_dir, name).is_none())
+            .filter(|name| !index.has(base_dir, name))
             .count() as u32;
         locations.push(location_from(
             meta,

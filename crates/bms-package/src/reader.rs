@@ -232,8 +232,17 @@ impl PackageReader {
     /// An index of the entry names for answering many `find_entry_path`
     /// questions at once (the key sounds of a chart): built once, then each
     /// question is a few hash lookups instead of passes over every entry.
+    /// The package's files for asking which key sounds it has. A Turbo
+    /// package's key sounds are slices of its sound atlas, not files: their
+    /// original names count as files too, as the loader finds them there.
     pub fn entry_index(&self) -> EntryIndex {
-        EntryIndex::new(self.entries.iter().map(|e| e.path.as_str()))
+        let atlas = self
+            .manifest()
+            .sound_atlas
+            .iter()
+            .flat_map(|a| a.slices.values())
+            .filter_map(|s| s.original_filename.as_deref());
+        EntryIndex::new(self.entries.iter().map(|e| e.path.as_str()).chain(atlas))
     }
 
     /// Resolves an entry path within the package given a base directory and relative name.

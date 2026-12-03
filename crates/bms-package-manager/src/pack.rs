@@ -1422,7 +1422,7 @@ mod tests {
 
         let package_bytes = pack_bms_folder_profile(&temp_dir, None, PackProfile::Turbo)
             .expect("turbo pack failed");
-        let package = Package::from_bytes(package_bytes).expect("package inspect failed");
+        let package = Package::from_bytes(package_bytes.clone()).expect("package inspect failed");
         let meta = package.manifest().sound_atlas.as_ref().unwrap();
 
         assert_eq!(meta.slices.len(), 2);
@@ -1434,6 +1434,16 @@ mod tests {
             .slices
             .values()
             .any(|s| s.original_filename.as_deref() == Some("lovinitl.wav")));
+
+        // The key sounds are in the atlas, not files, and still count as there.
+        let bmsp = temp_dir.join("turbo.bmsp");
+        fs::write(&bmsp, &package_bytes).unwrap();
+        let reader = bms_package::PackageReader::open_file(&bmsp).unwrap();
+        assert!(reader.find_entry_path("", "lovinit.wav").is_none());
+        let index = reader.entry_index();
+        assert!(index.has("", "lovinit.wav"));
+        assert!(index.has("", "LOVINITL.ogg"));
+        assert!(!index.has("", "absent.wav"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
