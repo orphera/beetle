@@ -45,7 +45,7 @@ pub use judge::{
 };
 pub use library::{
     compute_chart_hash, deserialize_song_cache, serialize_song_cache, sort_songs, SongGroups,
-    SongMetadata, SongPlace, SongPlaces, SortMode, SONGS_CACHE_FILE,
+    SongMetadata, SongMissing, SongPlace, SongPlaces, SortMode, SONGS_CACHE_FILE,
 };
 pub use library_paths::{collection_folders, display_path, LibraryPaths};
 pub use load_location::choose_load_index;

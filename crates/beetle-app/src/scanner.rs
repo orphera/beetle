@@ -15,7 +15,7 @@ use beetle_core::msgpack::{self, Value, Writer};
 use beetle_core::{
     choose_load_index, collection_folders, deserialize_song_cache, disc_address, display_path,
     package_address, serialize_song_cache, ChartId, LibraryPaths, SongAddress, SongGroups,
-    SongMetadata, SongPlace, SongPlaces, SONGS_CACHE_FILE,
+    SongMetadata, SongMissing, SongPlace, SongPlaces, SONGS_CACHE_FILE,
 };
 use bms_package::installed::{self, REGISTRY_FILENAME};
 use bms_package::PackageReader;
@@ -322,7 +322,9 @@ pub fn scan_sources(folders: &[String], packages_root: Option<&Path>) -> Vec<Son
     boot_progress::begin(Stage::Discs, discs.len());
     copies.extend(read_discs_parallel(&discs));
 
-    finish_scan(copies, readers, None, packages_root).songs
+    finish_scan(copies, readers, None, packages_root)
+        .library
+        .songs
 }
 
 fn scan_sources_incremental(
@@ -458,19 +460,12 @@ fn scan_sources_incremental(
         }
     }
     source_cache.copies = cached_copies;
-    let library = ScannedLibrary {
-        songs: scanned.songs,
-        groups: scanned.groups,
-        places: scanned.places,
-    };
-    (library, source_cache)
+    (scanned.library, source_cache)
 }
 
 /// What `finish_scan` works out from the copies.
 struct Finished {
-    songs: Vec<SongMetadata>,
-    groups: SongGroups,
-    places: SongPlaces,
+    library: ScannedLibrary,
     cached: Vec<CachedCopy>,
 }
 
@@ -492,16 +487,19 @@ fn finish_scan(
         .map(CachedCopy::from_copy)
         .collect();
     let (groups, places) = song_groups(&by_chart, packages_root);
-    let mut songs = select_copies(by_chart);
+    let (mut songs, missing) = select_copies(by_chart);
     songs.sort_by(|a, b| {
         a.title
             .cmp(&b.title)
             .then_with(|| a.file_path.cmp(&b.file_path))
     });
     Finished {
-        songs,
-        groups,
-        places,
+        library: ScannedLibrary {
+            songs,
+            groups,
+            places,
+            missing,
+        },
         cached,
     }
 }
@@ -827,19 +825,23 @@ fn read_charts_parallel(jobs: &[(&String, PathBuf)]) -> Vec<Option<ReadChart>> {
 /// One entry per chart, loaded from the copy `bpm` would load among its
 /// folder and package copies, and one more for each game disc it is on: a
 /// disc lists its own songs, with its own pictures, apart from other discs.
-fn select_copies(by_chart: BTreeMap<ChartId, Vec<Copy>>) -> Vec<SongMetadata> {
+fn select_copies(by_chart: BTreeMap<ChartId, Vec<Copy>>) -> (Vec<SongMetadata>, SongMissing) {
     let mut out = Vec::new();
+    let mut missing = SongMissing::new();
     for (_, mut group) in by_chart {
         group.sort_by(|a, b| (a.kind, &a.source, &a.path).cmp(&(b.kind, &b.source, &b.path)));
         let (discs, files): (Vec<Copy>, Vec<Copy>) =
             group.into_iter().partition(|c| c.kind == Kind::Disc);
         let intact: Vec<bool> = files.iter().map(|c| c.missing == Some(0)).collect();
-        if let Some(chosen) = choose_load_index(&intact) {
-            out.extend(files.into_iter().nth(chosen).map(|c| c.meta));
+        if let Some(chosen) = choose_load_index(&intact).and_then(|i| files.into_iter().nth(i)) {
+            if let Some(n) = chosen.missing.filter(|n| *n > 0) {
+                missing.insert(chosen.meta.id, n);
+            }
+            out.push(chosen.meta);
         }
         out.extend(discs.into_iter().map(|c| c.meta));
     }
-    out
+    (out, missing)
 }
 
 /// The files directly in each folder the copy check has looked in, by
@@ -989,6 +991,22 @@ pub struct ScannedLibrary {
     pub groups: SongGroups,
     /// Every place of each song, including copies the list does not load.
     pub places: SongPlaces,
+    /// Listed charts whose copy lacks key sounds, and how many (N4).
+    pub missing: SongMissing,
+}
+
+impl ScannedLibrary {
+    /// Writes the song list cache, in the working directory and in `songs_dir`.
+    fn write_cache(&self, songs_dir: &Path) {
+        if self.songs.is_empty() {
+            return;
+        }
+        let data = serialize_song_cache(&self.songs, &self.groups, &self.places, &self.missing);
+        let _ = beetle_core::write_atomic(SONGS_CACHE_FILE, &data);
+        if songs_dir.is_dir() {
+            let _ = beetle_core::write_atomic(songs_dir.join(SONGS_CACHE_FILE), &data);
+        }
+    }
 }
 
 /// Scans the song folders and packages, using `songs.cache` when it is current.
@@ -1000,12 +1018,13 @@ pub fn load_or_scan_songs<P: AsRef<Path>>(dir: P) -> ScannedLibrary {
     ] {
         if candidate.exists() && !cache_is_stale(candidate) {
             if let Ok(cache_bytes) = fs::read(candidate) {
-                let (songs, groups, places) = deserialize_song_cache(&cache_bytes);
+                let (songs, groups, places, missing) = deserialize_song_cache(&cache_bytes);
                 if !songs.is_empty() {
                     return ScannedLibrary {
                         songs,
                         groups,
                         places,
+                        missing,
                     };
                 }
             }
@@ -1024,13 +1043,7 @@ pub fn force_rescan_songs<P: AsRef<Path>>(dir: P) -> ScannedLibrary {
         scan_sources_incremental(&folders, Some(&packages), load_source_cache());
     write_source_cache(&source_cache);
     crate::names::remove_unreadable();
-    if !library.songs.is_empty() {
-        let cache_data = serialize_song_cache(&library.songs, &library.groups, &library.places);
-        let _ = beetle_core::write_atomic(SONGS_CACHE_FILE, &cache_data);
-        if dir_path.is_dir() {
-            let _ = beetle_core::write_atomic(dir_path.join(SONGS_CACHE_FILE), &cache_data);
-        }
-    }
+    library.write_cache(dir_path);
     library
 }
 
@@ -1052,13 +1065,7 @@ pub fn add_new_songs<P: AsRef<Path>>(songs_dir: P, dir: Option<&Path>) -> Option
     let (library, source_cache) =
         add_incremental(&folders, Some(&packages), previous, listed, dir)?;
     write_source_cache(&source_cache);
-    if !library.songs.is_empty() {
-        let cache_data = serialize_song_cache(&library.songs, &library.groups, &library.places);
-        let _ = beetle_core::write_atomic(SONGS_CACHE_FILE, &cache_data);
-        if songs_dir.is_dir() {
-            let _ = beetle_core::write_atomic(songs_dir.join(SONGS_CACHE_FILE), &cache_data);
-        }
-    }
+    library.write_cache(songs_dir);
     Some(library)
 }
 
@@ -1161,12 +1168,7 @@ fn add_incremental(
         folder_fingerprints: previous.folder_fingerprints,
         copies: scanned.cached,
     };
-    let library = ScannedLibrary {
-        songs: scanned.songs,
-        groups: scanned.groups,
-        places: scanned.places,
-    };
-    Some((library, source_cache))
+    Some((scanned.library, source_cache))
 }
 
 fn collect_folder_files(
@@ -1294,7 +1296,7 @@ mod tests {
     fn group(copies: Vec<Copy>) -> Vec<SongMetadata> {
         let mut by_chart = BTreeMap::new();
         by_chart.insert(copies[0].meta.id, copies);
-        select_copies(by_chart)
+        select_copies(by_chart).0
     }
 
     /// With `CS_DISC_GF4DM3` set: 4thMIX & 3rdMIX lists the 42 songs with

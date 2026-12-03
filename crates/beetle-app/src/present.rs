@@ -684,6 +684,8 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
             },
         })
         .collect();
+    let (missing, groups, places) = (&state.song_missing, &state.song_groups, &state.song_places);
+    let needs_body = move |id| crate::state::needs_body(missing, groups, places, id);
     let vp = state.view.ui;
     let ui: &mut Ui = state.gpu_ui.ui.current();
     if let Some(r) = devtools::capture_hover()
@@ -722,6 +724,7 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
             result_count: state.result_count,
             sort_menu,
             show_help: state.show_help,
+            needs_body: &needs_body,
             now,
         },
     );

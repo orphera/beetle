@@ -573,6 +573,14 @@ table! {
         ko "없음",
         en "Missing",
         ja "未所持";
+    pub NEEDS_BODY_TAG =
+        ko "본체 필요",
+        en "Needs body",
+        ja "本体が必要";
+    pub NEEDS_BODY_DETAIL =
+        ko "본체 필요 (키음 {}개 없음)",
+        en "Needs its body ({} key sounds missing)",
+        ja "本体が必要 (キー音{}個なし)";
     pub MISSING_HINT =
         ko "난이도표에 있지만 가지고 있지 않은 곡이에요.",
         en "In the difficulty table, but not in your library.",
@@ -1071,6 +1079,18 @@ table! {
         ko "정리하기",
         en "Clean Up",
         ja "整理する";
+    pub MENU_LINK_BODY =
+        ko "본체 연결",
+        en "Link to Body",
+        ja "本体とつなぐ";
+    pub MENU_LINK_BODY_NOTE =
+        ko "키음을 가져올 본체 곡을 고르세요",
+        en "Pick the song whose key sounds this chart uses",
+        ja "キー音を借りる本体の曲を選んでください";
+    pub MENU_LINK_BODY_NONE =
+        ko "같은 제목의 곡이 없어요. 본체를 먼저 넣어 주세요",
+        en "No song with this title. Add the body first",
+        ja "同じタイトルの曲がありません。先に本体を追加してください";
     /// `{}` is how many folders or packages go.
     pub MENU_CLEANUP_NOTE =
         ko "서재 폴더와 겹치거나 음질이 확실히 낮은 키음 세트 {}곳을 치워요. 폴더는 .bpm-trash로 옮기고 패키지는 지워요. 다른 곳에 없는 채보는 남겨요.",
@@ -1144,6 +1164,10 @@ table! {
         en "Now playing with {} key sounds",
         ja "これから{}のキー音でプレイします";
     /// `{}` is the song title.
+    pub TOAST_BODY_LINKED =
+        ko "{}을(를) 본체와 연결했어요",
+        en "Linked {} to its body",
+        ja "{}を本体とつなぎました";
     pub TOAST_CLEANED =
         ko "{}의 키음 세트를 정리했어요",
         en "Cleaned up the key sounds of {}",

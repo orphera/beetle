@@ -73,6 +73,10 @@ pub enum Action {
     AskCleanup,
     /// Moves the worse key sound sets to the trash.
     Cleanup,
+    /// Goes to the page of songs that may be the body (N4).
+    AskBody,
+    /// Plays the chart with this song's key sounds: a chart of the body.
+    UseBody(ChartId),
     /// Back to the first page (the confirm page's cancel).
     Back,
 }
@@ -115,21 +119,43 @@ pub struct SongMenu {
     trash: Vec<Trash>,
     /// The selected chart's address.
     address: String,
+    /// The chart lacks key sounds with nowhere to borrow them (본체 필요, N4).
+    needs_body: bool,
+}
+
+impl SongMenu {
+    fn first_page(&self) -> Vec<Item> {
+        first_page(
+            &self.source,
+            self.package.as_ref(),
+            self.sets.len(),
+            !self.trash.is_empty(),
+            self.needs_body,
+        )
+    }
 }
 
 /// The first page's rows for a song from `source`.
-/// `sets` is how many key sound sets the chart can play with, and `cleanup`
-/// whether some of them can be cleaned up.
+/// `sets` is how many key sound sets the chart can play with, `cleanup`
+/// whether some of them can be cleaned up, and `needs_body` whether it lacks
+/// key sounds no other place of its song has.
 pub fn first_page(
     source: &Source,
     package: Option<&PackageInfo>,
     sets: usize,
     cleanup: bool,
+    needs_body: bool,
 ) -> Vec<Item> {
     let mut items = vec![Item {
         label: strings::MENU_OPEN_FOLDER().to_string(),
         action: Action::OpenFolder,
     }];
+    if needs_body {
+        items.push(Item {
+            label: strings::MENU_LINK_BODY().to_string(),
+            action: Action::AskBody,
+        });
+    }
     let versions = package.map_or(0, |p| p.versions.len());
     if sets > 1 || versions > 1 {
         items.push(Item {
@@ -290,12 +316,13 @@ pub fn open(state: &mut AppState) {
     let trash = crate::sound_sets::cleanup(&found, &places, &state.song_places);
     let sets = found.sets;
     let address = song.file_path.clone();
+    let needs_body = state.needs_body(chart).is_some();
     play_ui(state, UiSound::Open);
-    state.song_menu = Some(SongMenu {
+    let mut menu = SongMenu {
         title,
         picture,
         note: None,
-        items: first_page(&source, package.as_ref(), sets.len(), !trash.is_empty()),
+        items: Vec::new(),
         row: 0,
         source,
         package,
@@ -305,7 +332,96 @@ pub fn open(state: &mut AppState) {
         places,
         trash,
         address,
-    });
+        needs_body,
+    };
+    menu.items = menu.first_page();
+    state.song_menu = Some(menu);
+}
+
+/// Songs that may be the body of chart `chart` (N4): other songs whose
+/// title is the same once its difficulty tail is cut (`title_base`), the
+/// same artist first. One chart of each, with its row label; at most 8.
+pub fn body_candidates(
+    songs: &[SongMetadata],
+    groups: &beetle_core::SongGroups,
+    chart: ChartId,
+) -> Vec<(ChartId, String)> {
+    use bms_package_manager::songs::{artist_key, title_base};
+    let Some(own) = songs.iter().find(|s| s.id == chart) else {
+        return Vec::new();
+    };
+    let title = title_base(&own.title).to_lowercase();
+    let artist = artist_key(&own.artist);
+    let own_group = groups.get(&chart);
+    let mut seen = HashSet::new();
+    let mut found: Vec<(bool, &SongMetadata)> = songs
+        .iter()
+        .filter(|s| s.id != chart && !s.file_path.starts_with("disc:"))
+        .filter(|s| !title.is_empty() && title_base(&s.title).to_lowercase() == title)
+        // One chart per song, and none of the chart's own song.
+        .filter(|s| match groups.get(&s.id) {
+            Some(g) => Some(g) != own_group && seen.insert(*g),
+            None => true,
+        })
+        .map(|s| (artist_key(&s.artist) == artist, s))
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    found
+        .into_iter()
+        .take(8)
+        .map(|(_, s)| (s.id, format!("{} / {}", s.title, s.artist)))
+        .collect()
+}
+
+/// Every chart of the song chart `body` is in, for a chart-only package's
+/// `base` (it joins the song holding any of them).
+fn body_charts(
+    groups: &beetle_core::SongGroups,
+    places: &beetle_core::SongPlaces,
+    body: ChartId,
+) -> Vec<ChartId> {
+    let mut charts: Vec<ChartId> = groups
+        .get(&body)
+        .and_then(|g| places.get(g))
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p.charts.iter().copied())
+        .collect();
+    if !charts.contains(&body) {
+        charts.push(body);
+    }
+    charts.sort();
+    charts.dedup();
+    charts
+}
+
+/// Joins chart `chart` (from `source`) to the song of `body`: a package
+/// records it as its base and is built again (a patch package, B20); a
+/// folder chart is linked as `bpm song link` does. `false` when it failed.
+fn link_body(
+    source: &Source,
+    package: Option<&PackageInfo>,
+    chart: ChartId,
+    base: Vec<ChartId>,
+) -> bool {
+    match (source, package) {
+        (Source::Package { .. }, Some(p)) => PackageManager::new(packages_root())
+            .and_then(|mut mgr| {
+                let base = bms_package_manager::chart_base::Base {
+                    charts: base,
+                    package: None,
+                };
+                mgr.repack_without(&p.id, &p.active, &Default::default(), Some(&base))
+            })
+            .is_ok(),
+        _ => {
+            let mut manual = bms_package_manager::songs::Manual::load().unwrap_or_default();
+            let mut link = vec![chart];
+            link.extend(base.into_iter().take(1));
+            manual.links.push(link);
+            manual.save().is_ok()
+        }
+    }
 }
 
 /// `BEETLE_CAPTURE_MODAL=songmenu[-delete]`: opens the menu, and with
@@ -385,14 +501,46 @@ fn run(state: &mut AppState, i: usize) {
         }
         Action::Back => {
             menu.note = None;
-            menu.items = first_page(
-                &menu.source,
-                menu.package.as_ref(),
-                menu.sets.len(),
-                !menu.trash.is_empty(),
-            );
+            menu.items = menu.first_page();
             menu.row = 0;
             play_ui(state, UiSound::Cancel);
+        }
+        Action::AskBody => {
+            let found = body_candidates(&state.songs, &state.song_groups, menu.chart);
+            let menu = state.song_menu.as_mut().expect("menu is open");
+            menu.note = Some(if found.is_empty() {
+                strings::MENU_LINK_BODY_NONE().to_string()
+            } else {
+                strings::MENU_LINK_BODY_NOTE().to_string()
+            });
+            menu.items = found
+                .into_iter()
+                .map(|(id, label)| Item {
+                    label,
+                    action: Action::UseBody(id),
+                })
+                .chain(std::iter::once(Item {
+                    label: strings::CANCEL().to_string(),
+                    action: Action::Back,
+                }))
+                .collect();
+            menu.row = 0;
+            play_ui(state, UiSound::Open);
+        }
+        Action::UseBody(body) => {
+            let base = body_charts(&state.song_groups, &state.song_places, body);
+            let (source, package, chart) = (menu.source.clone(), menu.package.clone(), menu.chart);
+            let title = menu.title.clone();
+            state.song_menu = None;
+            // Building a package again is slow: the rescan worker does it first.
+            state.installs.summary = Some(crate::install::Summary {
+                text: strings::fill(strings::TOAST_BODY_LINKED(), &[&title]),
+                kind: ToastKind::Success,
+                focus: Vec::new(),
+            });
+            state.start_rescan_after(Some(Box::new(move || {
+                link_body(&source, package.as_ref(), chart, base)
+            })));
         }
         Action::AskCleanup => {
             let count = menu.trash.len().to_string();
@@ -617,12 +765,7 @@ fn is_version_page(menu: &SongMenu) -> bool {
 fn run_back(state: &mut AppState) {
     if let Some(menu) = &mut state.song_menu {
         menu.note = None;
-        menu.items = first_page(
-            &menu.source,
-            menu.package.as_ref(),
-            menu.sets.len(),
-            !menu.trash.is_empty(),
-        );
+        menu.items = menu.first_page();
         menu.row = 0;
     }
     play_ui(state, UiSound::Cancel);
@@ -760,24 +903,57 @@ mod tests {
     fn a_folder_song_is_hidden_never_deleted() {
         let src = Source::of("D:/BMS/song/x.bms");
         assert_eq!(
-            actions(&first_page(&src, None, 1, false)),
+            actions(&first_page(&src, None, 1, false, false)),
             vec![Action::OpenFolder, Action::Hide]
         );
+        assert_eq!(
+            actions(&first_page(&src, None, 1, false, true)),
+            vec![Action::OpenFolder, Action::AskBody, Action::Hide]
+        );
+    }
+
+    #[test]
+    fn body_candidates_share_the_title_and_put_the_same_artist_first() {
+        let song = |n: u8, path: &str, title: &str, artist: &str| SongMetadata {
+            title: title.into(),
+            artist: artist.into(),
+            ..SongMetadata::from_bytes(path, &[b'#', b'0' + n, b'\n']).unwrap()
+        };
+        let songs = vec![
+            song(1, "d/diff.bms", "Song [Insane]", "A obj:me"),
+            song(2, "b/one.bms", "Song", "Other"),
+            song(3, "c/two.bms", "Song", "A"),
+            song(4, "c/three.bms", "Song [HYPER]", "A"),
+            song(5, "e/x.bms", "Something else", "A"),
+        ];
+        // `two` and `three` are one song: listed once.
+        let groups = beetle_core::SongGroups::from([
+            (songs[0].id, 0),
+            (songs[1].id, 1),
+            (songs[2].id, 2),
+            (songs[3].id, 2),
+            (songs[4].id, 3),
+        ]);
+        let found = body_candidates(&songs, &groups, songs[0].id);
+        let ids: Vec<ChartId> = found.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids[0] == songs[2].id || ids[0] == songs[3].id);
+        assert_eq!(ids[1], songs[1].id);
     }
 
     #[test]
     fn versions_show_only_with_two_or_more() {
         let src = Source::of("a.bmsp::x.bms");
         assert_eq!(
-            actions(&first_page(&src, Some(&package(1)), 1, false)),
+            actions(&first_page(&src, Some(&package(1)), 1, false, false)),
             vec![Action::OpenFolder, Action::AskDelete]
         );
         assert_eq!(
-            actions(&first_page(&src, Some(&package(2)), 1, false)),
+            actions(&first_page(&src, Some(&package(2)), 1, false, false)),
             vec![Action::OpenFolder, Action::Editions, Action::AskDelete]
         );
         assert_eq!(
-            actions(&first_page(&src, None, 1, false)),
+            actions(&first_page(&src, None, 1, false, false)),
             vec![Action::OpenFolder]
         );
     }

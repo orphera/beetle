@@ -175,6 +175,9 @@ pub struct SelectFrame<'a> {
     pub sort_menu: Option<SortMenu<'a>>,
     /// The help overlay (?) is open; drawing can be simplified.
     pub show_help: bool,
+    /// How many key sounds a chart lacks with no other place of its song to
+    /// borrow them from (본체 필요, N4); `None` when it plays whole.
+    pub needs_body: &'a dyn Fn(beetle_core::ChartId) -> Option<u32>,
 }
 
 /// The animated part of the song select screen, eased by the app between
@@ -961,6 +964,7 @@ fn song_list(
                     song,
                     f.scores.best(song, f.ln_option),
                     chip.as_deref(),
+                    (f.needs_body)(song.id).is_some(),
                     row,
                     on,
                     hot,
@@ -1110,6 +1114,7 @@ fn song_row(
     song: &SongMetadata,
     best: Option<&ScoreRecord>,
     table_chip: Option<&str>,
+    needs_body: bool,
     row: Rect,
     on: bool,
     hot: bool,
@@ -1152,8 +1157,13 @@ fn song_row(
         row.y + 42.0 * s,
         &caption(12.0, s).color(if on { theme::CYAN } else { theme::MUTED }),
     );
+    let mut x = tx + mode_w + 8.0 * s;
     if let Some(chip) = table_chip {
-        level_chip(c, t, chip, tx + mode_w + 8.0 * s, row.y + 42.0 * s, s);
+        x += level_chip(c, t, chip, x, row.y + 42.0 * s, s) + 8.0 * s;
+    }
+    if needs_body {
+        let st = caption(12.0, s).color(theme::ORANGE);
+        t.draw(c, strings::NEEDS_BODY_TAG(), x, row.y + 42.0 * s, &st);
     }
     row_record(c, t, sk, best, row, right_w, s);
 }
@@ -2400,6 +2410,11 @@ fn detail_panel(
         let table = &f.tables.tables()[m.table];
         let text = format!("{}{}", table.symbol, table.entries[m.entry].level);
         chip_x += level_chip(c, t, &text, chip_x, inner.y + tier_y, s) + 6.0 * s;
+    }
+    if let Some(n) = (f.needs_body)(song.id) {
+        let text = strings::fill(strings::NEEDS_BODY_DETAIL(), &[&n.to_string()]);
+        let st = caption(12.0, s).color(theme::ORANGE);
+        t.draw(c, &text, chip_x + 4.0 * s, inner.y + tier_y, &st);
     }
     // One line at 26px if it fits, otherwise two lines at 20px.
     // The text fallback has the picture's size and place, so a title does not
@@ -4475,6 +4490,7 @@ mod tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         };
         let mut ui = Ui::new(vp.scale);
         // The cursor on row 0, the window at the top. Find a row lower in the window.
@@ -4537,6 +4553,7 @@ mod tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         }
     }
 
@@ -4680,6 +4697,7 @@ mod tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         };
 
         ui.begin(1280, 720, vp.scale);
@@ -4863,6 +4881,7 @@ mod tests {
                 result_count: None,
                 sort_menu: None,
                 show_help: false,
+                needs_body: &|_| None,
             };
             draw_song_select(&mut ui, &frame);
             draw_options_modal(
@@ -4924,6 +4943,7 @@ mod tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         };
         ui.begin(1280, 720, vp.scale);
         draw_song_select(&mut ui, &guide);
@@ -5061,6 +5081,7 @@ mod tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         };
 
         ui.begin(1280, 720, vp.scale);
@@ -5172,6 +5193,7 @@ mod jacket_tests {
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         };
         draw_song_select(ui, &frame);
         let hits = ui

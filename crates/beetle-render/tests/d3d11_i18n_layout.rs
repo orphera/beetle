@@ -202,6 +202,7 @@ fn main_screens_draw_one_batch_in_every_language() {
                         result_count: None,
                         sort_menu: None,
                         show_help: false,
+                        needs_body: &|_| None,
                     },
                 );
             });
@@ -384,6 +385,7 @@ fn ui_scales_keep_the_layout_apart(gpu: &mut D3d11Backend, ui: &mut Ui, (w, h): 
                     result_count: None,
                     sort_menu: None,
                     show_help: false,
+                    needs_body: &|_| None,
                 },
             );
             ui.end(gpu);

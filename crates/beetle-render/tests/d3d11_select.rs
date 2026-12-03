@@ -334,6 +334,7 @@ fn render_ex(
             sort_menu: extra.sort_menu,
             library_empty: extra.library_empty,
             show_help: false,
+            needs_body: &|_| None,
         },
     );
     match overlay {

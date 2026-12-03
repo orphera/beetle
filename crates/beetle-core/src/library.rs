@@ -365,7 +365,7 @@ pub const SONGS_CACHE_FILE: &str = "songs.cache";
 /// `format` and `version` of a song list cache. A cache of any other
 /// version is not trusted: the app rescans and rewrites it.
 const SONG_CACHE_FORMAT: &str = "beetle-songs";
-const SONG_CACHE_VERSION: u64 = 12;
+const SONG_CACHE_VERSION: u64 = 13;
 
 /// The song each chart belongs to, by chart id: charts with the same number
 /// are one song (see `bms_package_manager::grouping`). Numbers mean nothing
@@ -385,14 +385,20 @@ pub struct SongPlace {
 /// song list holds only the copy each chart loads from). In place order.
 pub type SongPlaces = HashMap<u32, Vec<SongPlace>>;
 
+/// How many declared key sounds the listed copy of a chart lacks, for the
+/// charts that lack any (a difference without its body, N4). A chart not in
+/// it has every key sound beside it, or is a disc chart.
+pub type SongMissing = HashMap<ChartId, u32>;
+
 /// Serializes the song list and its grouping as a cache file.
 pub fn serialize_song_cache(
     songs: &[SongMetadata],
     groups: &SongGroups,
     places: &SongPlaces,
+    missing: &SongMissing,
 ) -> Vec<u8> {
     let mut w = Writer::new();
-    w.file(SONG_CACHE_FORMAT, SONG_CACHE_VERSION, 3);
+    w.file(SONG_CACHE_FORMAT, SONG_CACHE_VERSION, 4);
     w.str("songs");
     w.array(songs.len());
     for song in songs {
@@ -423,12 +429,22 @@ pub fn serialize_song_cache(
             }
         }
     }
+    let mut lacking: Vec<(&ChartId, &u32)> = missing.iter().collect();
+    lacking.sort();
+    w.str("missing");
+    w.map(lacking.len());
+    for (id, n) in lacking {
+        w.bin(id.as_bytes());
+        w.uint(u64::from(*n));
+    }
     w.into_bytes()
 }
 
 /// Reads a song list cache. A cache in any other format or version gives
 /// an empty list, which makes the app rescan and rewrite it.
-pub fn deserialize_song_cache(bytes: &[u8]) -> (Vec<SongMetadata>, SongGroups, SongPlaces) {
+pub fn deserialize_song_cache(
+    bytes: &[u8],
+) -> (Vec<SongMetadata>, SongGroups, SongPlaces, SongMissing) {
     msgpack::decode_file(bytes, SONG_CACHE_FORMAT, SONG_CACHE_VERSION)
         .and_then(|file| {
             let songs = file.get("songs")?.as_array()?;
@@ -467,7 +483,14 @@ pub fn deserialize_song_cache(bytes: &[u8]) -> (Vec<SongMetadata>, SongGroups, S
                     Some((song.as_u32()?, places))
                 })
                 .collect();
-            Some((songs, groups, places))
+            let Value::Map(entries) = file.get("missing")? else {
+                return None;
+            };
+            let missing = entries
+                .iter()
+                .filter_map(|(id, n)| Some((read_id(id)?, n.as_u32()?)))
+                .collect();
+            Some((songs, groups, places, missing))
         })
         .unwrap_or_default()
 }
@@ -660,10 +683,11 @@ mod tests {
                 charts: vec![songs[0].id, songs[1].id],
             }],
         )]);
-        let bytes = serialize_song_cache(&songs, &groups, &places);
+        let missing = SongMissing::from([(songs[1].id, 7)]);
+        let bytes = serialize_song_cache(&songs, &groups, &places, &missing);
         assert_eq!(
             deserialize_song_cache(&bytes),
-            (songs.clone(), groups, places)
+            (songs.clone(), groups, places, missing)
         );
 
         // Text caches from before, and other versions, are not trusted, so the app rescans.
@@ -687,6 +711,7 @@ mod tests {
             &[hyper.clone(), plain.clone()],
             &SongGroups::new(),
             &SongPlaces::new(),
+            &SongMissing::new(),
         );
         assert_eq!(deserialize_song_cache(&bytes).0, vec![hyper, plain]);
     }

@@ -257,6 +257,7 @@ impl ApplicationHandler for BeetleApp {
             songs: Vec::new(),
             song_groups: Default::default(),
             song_places: Default::default(),
+            song_missing: Default::default(),
             sound_choices: sound_sets::Choices::load(),
             play_style: Default::default(),
             content_source: Default::default(),

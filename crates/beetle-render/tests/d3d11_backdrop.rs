@@ -208,6 +208,7 @@ fn select_draw(
             result_count: None,
             sort_menu: None,
             show_help: false,
+            needs_body: &|_| None,
         },
     );
     ui.end(gpu)

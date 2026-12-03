@@ -76,6 +76,8 @@ pub struct AppState {
     pub song_groups: SongGroups,
     /// Every place of each song (`scanner::ScannedLibrary::places`).
     pub song_places: SongPlaces,
+    /// Listed charts whose copy lacks key sounds (`ScannedLibrary::missing`).
+    pub song_missing: beetle_core::SongMissing,
     /// The key sound set chosen for each song (`songs.dat`).
     pub sound_choices: crate::sound_sets::Choices,
     /// The folder the list shows (see `folders.rs`).
@@ -651,6 +653,7 @@ impl AppState {
             let _ = self.sound_choices.save();
         }
         self.song_places = load.places;
+        self.song_missing = load.missing;
         // The scan may have written new names files: read them again, and
         // drop the word pictures already in the atlas.
         self.disc_names = None;
@@ -797,6 +800,13 @@ impl AppState {
         self.library_started_at = Instant::now();
         self.library_receiver = Some(spawn_add_new(dir));
         self.window.request_redraw();
+    }
+
+    /// How many key sounds chart `id` lacks with nowhere to borrow them from:
+    /// its copy misses them and its song has no other place (N4, 본체 필요).
+    /// `None` when it plays whole, or another place of its song may fill in.
+    pub fn needs_body(&self, id: beetle_core::ChartId) -> Option<u32> {
+        needs_body(&self.song_missing, &self.song_groups, &self.song_places, id)
     }
 
     /// The player's long note setting: it decides which rule's records the song
@@ -1193,6 +1203,7 @@ pub struct LibraryLoad {
     pub songs: Vec<SongMetadata>,
     pub groups: SongGroups,
     pub places: SongPlaces,
+    pub missing: beetle_core::SongMissing,
     pub tables: TableIndex,
     /// Present at startup (the scores are read with the library); a rescan keeps the current ones.
     pub score_store: Option<ScoreStore>,
@@ -1230,16 +1241,17 @@ pub enum LibraryJob {
 pub fn spawn_library_load(sort_mode: SortMode) -> Receiver<LibraryLoad> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (songs, groups, places, score_store) = init_songs_and_scores(sort_mode);
+        let (library, score_store) = init_songs_and_scores(sort_mode);
         boot_progress::begin(Stage::Tables, 0);
-        let tables = crate::tables::build_index(&songs);
+        let tables = crate::tables::build_index(&library.songs);
         boot_progress::begin(Stage::Uninstalled, 0);
         let uninstalled = crate::scanner::uninstalled_in_library(DEFAULT_SONGS_DIR);
         boot_progress::begin(Stage::Done, 0);
         let _ = tx.send(LibraryLoad {
-            songs,
-            groups,
-            places,
+            songs: library.songs,
+            groups: library.groups,
+            places: library.places,
+            missing: library.missing,
             tables,
             score_store: Some(score_store),
             uninstalled,
@@ -1247,6 +1259,21 @@ pub fn spawn_library_load(sort_mode: SortMode) -> Receiver<LibraryLoad> {
         });
     });
     rx
+}
+
+/// [`AppState::needs_body`] from the scan's maps.
+pub fn needs_body(
+    missing: &beetle_core::SongMissing,
+    groups: &SongGroups,
+    places: &SongPlaces,
+    id: beetle_core::ChartId,
+) -> Option<u32> {
+    let n = *missing.get(&id)?;
+    let others = groups
+        .get(&id)
+        .and_then(|song| places.get(song))
+        .is_some_and(|places| places.len() > 1);
+    (!others).then_some(n)
 }
 
 /// The screen a rescan goes back to: the menus that can start one stay where
@@ -1267,16 +1294,16 @@ pub fn spawn_library_rescan(change: Option<LibraryChange>) -> Receiver<LibraryLo
         boot_progress::begin(Stage::Listing, 0);
         let change_failed = change.is_some_and(|change| !change());
         let library = rescan_songs();
-        let (songs, groups, places) = (library.songs, library.groups, library.places);
         boot_progress::begin(Stage::Tables, 0);
-        let tables = crate::tables::build_index(&songs);
+        let tables = crate::tables::build_index(&library.songs);
         boot_progress::begin(Stage::Uninstalled, 0);
         let uninstalled = crate::scanner::uninstalled_in_library(DEFAULT_SONGS_DIR);
         boot_progress::begin(Stage::Done, 0);
         let _ = tx.send(LibraryLoad {
-            songs,
-            groups,
-            places,
+            songs: library.songs,
+            groups: library.groups,
+            places: library.places,
+            missing: library.missing,
             tables,
             score_store: None,
             uninstalled,
@@ -1298,6 +1325,7 @@ fn spawn_add_new(dir: Option<std::path::PathBuf>) -> Receiver<LibraryLoad> {
             songs: library.songs,
             groups: library.groups,
             places: library.places,
+            missing: library.missing,
             tables,
             score_store: None,
             uninstalled: Vec::new(),
@@ -1307,9 +1335,7 @@ fn spawn_add_new(dir: Option<std::path::PathBuf>) -> Receiver<LibraryLoad> {
     rx
 }
 
-pub fn init_songs_and_scores(
-    sort_mode: SortMode,
-) -> (Vec<SongMetadata>, SongGroups, SongPlaces, ScoreStore) {
+pub fn init_songs_and_scores(sort_mode: SortMode) -> (crate::scanner::ScannedLibrary, ScoreStore) {
     boot_progress::begin(Stage::Scores, 0);
     let mut score_store = ScoreStore::new();
     if Path::new(SCORES_FILE).exists() {
@@ -1319,13 +1345,10 @@ pub fn init_songs_and_scores(
     }
 
     boot_progress::begin(Stage::Cache, 0);
-    let library = load_or_scan_songs(DEFAULT_SONGS_DIR);
-    let (mut songs, groups, places) = (library.songs, library.groups, library.places);
-
-    migrate_chart_keys(&songs, &mut score_store);
-    sort_songs(&mut songs, sort_mode, &score_store, LnOption::Cn);
-
-    (songs, groups, places, score_store)
+    let mut library = load_or_scan_songs(DEFAULT_SONGS_DIR);
+    migrate_chart_keys(&library.songs, &mut score_store);
+    sort_songs(&mut library.songs, sort_mode, &score_store, LnOption::Cn);
+    (library, score_store)
 }
 
 /// Scans the song folders again, ignoring `songs.cache`; unsorted.
@@ -1336,6 +1359,24 @@ fn rescan_songs() -> crate::scanner::ScannedLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chart_needs_its_body_only_when_its_song_has_no_other_place() {
+        use beetle_core::{ChartId, SongPlace};
+        let (diff, body) = (ChartId::synthetic(1), ChartId::synthetic(2));
+        let missing = beetle_core::SongMissing::from([(diff, 12)]);
+        let place = |c| SongPlace {
+            address: String::new(),
+            charts: vec![c],
+        };
+        let alone = SongGroups::from([(diff, 0)]);
+        let one = SongPlaces::from([(0, vec![place(diff)])]);
+        assert_eq!(needs_body(&missing, &alone, &one, diff), Some(12));
+        assert_eq!(needs_body(&missing, &alone, &one, body), None);
+        let joined = SongGroups::from([(diff, 0), (body, 0)]);
+        let two = SongPlaces::from([(0, vec![place(diff), place(body)])]);
+        assert_eq!(needs_body(&missing, &joined, &two, diff), None);
+    }
 
     #[test]
     fn a_rescan_returns_to_the_menu_that_started_it() {
