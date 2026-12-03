@@ -902,6 +902,14 @@ impl AppState {
             &self.chart_choice,
             &pass,
         );
+        // A search also finds the table entries the library lacks, after the
+        // songs, when 없는 곡 포함 lists them.
+        self.entries.extend(folders::search_missing(
+            &self.folder_tree,
+            &self.folder_path,
+            &self.tables,
+            &self.search_query,
+        ));
         self.result_count =
             // A folder of courses only has no songs to count.
             (!folders::holds_no_songs(&self.folder_tree, &self.folder_path)

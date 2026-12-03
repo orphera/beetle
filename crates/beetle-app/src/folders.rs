@@ -1169,6 +1169,49 @@ pub fn entries_for(
     }
 }
 
+/// The table entries the library lacks that a search finds at `path`: in its
+/// folder and the folders under it (the whole tree at the root), each once,
+/// whose title or artist contains the query. Only folders hold them with 없는
+/// 곡 포함 on, so the search finds them only then. Empty for an empty query.
+pub fn search_missing(
+    tree: &[Folder],
+    path: &FolderPath,
+    tables: &beetle_core::TableIndex,
+    query: &str,
+) -> Vec<ListEntry> {
+    fn collect(folders: &[Folder], out: &mut Vec<(usize, usize)>) {
+        for f in folders {
+            out.extend_from_slice(&f.missing);
+            if let Body::Branch(children) = &f.body {
+                collect(children, out);
+            }
+        }
+    }
+    let q = search_key(query);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut all = Vec::new();
+    match node(tree, path) {
+        Some(folder) => collect(std::slice::from_ref(folder), &mut all),
+        None => collect(tree, &mut all),
+    }
+    let mut seen = HashSet::new();
+    all.into_iter()
+        .filter(|&key| seen.insert(key))
+        .filter(|&(table, entry)| {
+            tables
+                .tables()
+                .get(table)
+                .and_then(|t| t.entries.get(entry))
+                .is_some_and(|e| {
+                    search_key(&e.title).contains(&q) || search_key(&e.artist).contains(&q)
+                })
+        })
+        .map(|(table, entry)| ListEntry::Missing { table, entry })
+        .collect()
+}
+
 /// Whether `path` holds courses only and no songs: a table's course folder,
 /// a game disc's course table, or 난이도표 when only those are in it.
 pub fn holds_no_songs(tree: &[Folder], path: &FolderPath) -> bool {
@@ -1592,6 +1635,38 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].song(), Some(0));
         assert_eq!(all[1], missing);
+    }
+
+    #[test]
+    fn a_search_finds_missing_entries_once_and_only_when_they_are_listed() {
+        let songs = library();
+        let mut t = table("T", "t", &["1", "2"], &[(1, "1"), (900, "2")]);
+        t.entries[1].title = "Lost Song [HYPER]".into();
+        let mut tables = TableIndex::new(vec![t]);
+        tables.match_songs(songs.iter().map(|s| (s.id, s.md5)));
+        let tree_with = |missing: bool| {
+            build_tree_with_missing(
+                &songs,
+                &ScoreStore::new(),
+                &tables,
+                LnOption::Cn,
+                &pass_all(&songs),
+                PlayStyle::Free,
+                ContentSource::Library,
+                missing,
+            )
+        };
+        let root = FolderPath::default();
+        let on = tree_with(true);
+        // At the root it is in 전곡 and in its level: found once.
+        assert_eq!(
+            search_missing(&on, &root, &tables, "lost song"),
+            [ListEntry::Missing { table: 0, entry: 1 }]
+        );
+        assert!(search_missing(&on, &root, &tables, "nothing").is_empty());
+        assert!(search_missing(&on, &root, &tables, "").is_empty());
+        // 없는 곡 포함 off: no folder holds it.
+        assert!(search_missing(&tree_with(false), &root, &tables, "lost").is_empty());
     }
 
     #[test]
