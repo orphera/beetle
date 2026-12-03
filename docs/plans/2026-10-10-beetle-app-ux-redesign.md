@@ -68,7 +68,7 @@
 - [x] 결정 1~4 확정 (아래 **결정**)
 - [x] 실제 앱(격리 작업 폴더)에서 화면별 "전" 캡처 일괄 생성, `tests/d3d11_*.rs` 캡처와 대조
   - **기준 캡처 결과 (2026-10-10)**
-  - 위치: `scratch/ux-before/raw/`(실제 앱 1280x720 창 모드, PNG), `scratch/ux-before/tests/`(`target/`의 테스트 캡처 복사본). `scratch/`는 커밋하지 않는다. 실행 폴더는 `scratch/ux-before/run/`(곡·테이블은 정션, `config.dat`는 복사본).
+  - 캡처는 `scratch/`(커밋하지 않음)에 실제 앱 1280x720 창 모드 PNG와 `target/` 테스트 캡처 복사본으로 두었다. 2026-12-03 정리하며 지웠다(이 문서의 다른 캡처도 같다). 실행 폴더는 격리 실행 폴더(곡·테이블은 정션, `config.dat`는 복사본).
   - 캡처한 화면: boot, songselect, songselect + 옵션 모달(`select-options`), + 종료 모달(`select-exit`), loading, gameplay 7K 자동 플레이(`play-7k`, NO BGA 상자 포함), gameplay 7K 비자동(`play-7k-manual`), gameplay 8레인 7K 곡(`play-7k-nijinowasure`), result(자동 플레이), keyconfig 6K·7K(`keyconfig`, `keyconfig-7k`).
   - 생략: 빈 서재 안내(곡 216개가 있어 빈 상태를 만들지 않음, 진단 9 미확인). AAA 클리어 결과는 자동 플레이 결과(`SCORE NOT SAVED`)로 대신하고 테스트 `result-clear`와 구조만 비교.
   - FPS(release, Direct3D 11 하드웨어): 부팅·선곡·게임플레이·결과 모두 60~61 fps. 선곡 폴더 전환 3 s 구간에서 56 fps 1회. 로딩 0.0 s 로그(`1 frames`)는 측정값이 아님.
@@ -96,13 +96,13 @@
 게임플레이의 4K/6K는 일자 레인인데, 키 설정 화면은 7K처럼 위/아래 두 줄 지그재그로 그린다
 (`target/keys-6k.bmp`: Z·X·C·V 아래, S·F 위). 일자 배치는 지금 8K(트리거 형태가 아닐 때)에만
 적용된다.
-- [x] `crates/beetle-render/src/screens/key_bind.rs`의 `controllers()`에서
+- [x] `crates/beetle-render/src/screens/key_bind.rs`의 `controllers`에서
       `let straight = f.mode == PlayMode::Keys8 && !triggers;`를 4K·6K도 포함하도록 변경:
       `matches!(f.mode, PlayMode::Keys4 | PlayMode::Keys6) || (f.mode == PlayMode::Keys8 && !triggers)`.
-      `side_width()`는 이미 `straight`를 받으므로 같은 값이 전달되면 폭 계산도 맞는다.
+      `side_width`는 이미 `straight`를 받으므로 같은 값이 전달되면 폭 계산도 맞는다.
 - [x] 4K·6K에 스크래치 레인이 없는지 확인(`SkinConfig::set_play_mode`의 레인 목록). 있다면
       일자 배치에서 스크래치를 어떻게 둘지 먼저 묻는다.
-- [x] `layout_summary()`의 4K·6K 안내 문구를 일자 배치에 맞게(예: "Keys in one straight row").
+- [x] `layout_summary`의 4K·6K 안내 문구를 일자 배치에 맞게(예: "Keys in one straight row").
 - [x] 테스트: 같은 파일의 `every_mode_is_one_batch`, `sides_fit_the_screen` 통과 확인.
       `crates/beetle-render/tests/d3d11_keys.rs`를 돌려 `target/keys-4k.bmp`, `target/keys-6k.bmp`가
       한 줄로 나오는지 눈으로 확인(`cargo test -p beetle-render --release --test d3d11_keys`).
@@ -130,7 +130,7 @@ U1은 다섯 단계로 나눈다. 화면마다 커밋하고 실제 앱 전/후 �
     - 실제 앱(격리 실행 폴더, `PostMessage`로 입력, 실제 커서는 움직이지 않음): 행 클릭 선택, 휠 방향·칸 수,
       OPTIONS 클릭으로 옵션 모달 열림, 모달 안 빈 곳 클릭은 유지, `>` 클릭으로 HI-SPEED 1125 → 1150,
       모달 바깥 클릭은 닫기만 하고 아래 행으로 새지 않음, 검색창 클릭(커서 표시), 검색 중 행 클릭은 검색 종료,
-      폴더 `>` 클릭(ALL SONGS → 5 KEYS). 캡처: `scratch/u1a/live-*.png`, `scratch/u1a/final-*.png`.
+      폴더 `>` 클릭(ALL SONGS → 5 KEYS).
     - 한계: 합성 입력은 winit의 마우스 나가기 이벤트와 경합해, 커서 위치가 비어 클릭이 버려지는 경우가 있었다.
       앱은 커서 위치가 없으면 클릭을 무시하며 실제 마우스에서는 해당하지 않는다(하네스는 재시도로 우회).
       선택된 행 클릭으로 재생하는 동작과 호버 강조는 실제 앱 캡처로 끝까지 확인하지 못했다.
@@ -150,7 +150,7 @@ U1은 다섯 단계로 나눈다. 화면마다 커밋하고 실제 앱 전/후 �
       `keys-7k`, `keys-14k`, `select-list`는 U1a 커밋의 캡처와 바이트 단위로 같다(호버 없음).
     - 실제 앱(격리 실행 폴더, `PostMessage`): 선곡 KEYS 클릭 → 키 설정, 5 KEYS 탭, 건반 두 번 클릭 →
       입력 대기("SET KEY"), 빈 곳 클릭 → 취소, BACK → 선곡. 선곡 AUTO 클릭 → PLAY → 결과(자동 플레이, 36노트 곡),
-      결과의 SONG SELECT 클릭 → 선곡. 캡처: `scratch/u1b/live-*.png`.
+      결과의 SONG SELECT 클릭 → 선곡.
     - 한계: 합성 입력 경합으로 클릭이 버려져 재시도했다(U1a와 같은 이유). RETRY·SCREENSHOT 버튼과 키 설정
       휠은 실제 앱에서 누르지 않았고, 같은 함수를 호출하는 키 경로와 단위 테스트로만 확인했다.
 - **U1c — IME 검색** (완료)
@@ -172,11 +172,11 @@ U1은 다섯 단계로 나눈다. 화면마다 커밋하고 실제 앱 전/후 �
     - 검증: `cargo test --workspace` 통과. 새 테스트: `ime.rs`(커밋 추가·제어문자 제외, 조합 중 질의 불변,
       조합 중 Backspace, ASCII 키 텍스트 규칙, 닫힘 조건), `select.rs`의 `ime_caret_sits_in_the_search_box_after_the_preedit`.
       렌더 캡처 `select-ime-preedit`(질의 "가을" + 조합 "밤", `target/select-ime-preedit.bmp`): 밑줄과 캐럿이
-      "밤" 뒤에 놓인다(`scratch/u1c/ime-preedit-top.png`).
+      "밤" 뒤에 놓인다.
     - 실제 앱(격리 실행 폴더, `PostMessage`로만 입력, 실제 커서는 움직이지 않음): `/`로 검색 열기 → "tr" 입력 시
       목록이 필터됨(`live-03-typed-tr.png`). 비ASCII WM_CHAR와 원시 WM_IME_CHAR(U+AC00)는 질의를 바꾸지 않음
       (`live-04`, `live-04b`). Backspace는 한 글자 지움(`live-05`). Escape 두 번으로 지우고 닫음(`live-06`).
-      닫은 뒤 A는 AUTO PLAY를 토글(`live-07`). 캡처: `scratch/u1c/live-*.png`.
+      닫은 뒤 A는 AUTO PLAY를 토글(`live-07`).
     - 한계: 실제 한글·일본어 IME 조합은 구동하지 못했다. 합성 메시지에는 IME 컨텍스트가 없어 `Ime::Preedit`/
       `Ime::Commit`이 나오지 않는다. 그래서 조합 밑줄과 Commit 경로는 단위 테스트와 캡처로만 확인했고, 후보창의
       실제 표시 위치는 확인하지 못했다(`set_ime_cursor_area` 호출까지만 확인). 하네스는 `PostMessage`(ANSI)로
@@ -192,7 +192,7 @@ U1은 다섯 단계로 나눈다. 화면마다 커밋하고 실제 앱 전/후 �
   - 결과 (2026-10-10):
     - 크기: `beetle-app.exe` 3,023,360 B → 3,023,872 B (+512 B, +0.02%).
     - 검증: `cargo test --workspace` 통과. `cargo test -p beetle-render --release --tests` 후 캡처 17장을
-      PNG로 바꿔 `scratch/u1d/`에 두고 전부 확인했다(글자 잘림·겹침·두부 글자 없음, 1280x720 푸터 힌트 모두 들어감).
+      PNG로 바꿔 전부 확인했다(글자 잘림·겹침·두부 글자 없음, 1280x720 푸터 힌트 모두 들어감).
       적용 범위는 `boot-enter`, `select-list`, `select-options`, `select-exit`, `select-empty`, `select-noplay`,
       `loading-enter`, `loading-long`, `play-7k`, `play-paused`, `play-14k`, `result-clear`, `result-failed`,
       `result-auto`, `keys-7k`, `keys-14k`, `keys-9k-rebind`.
@@ -245,16 +245,16 @@ U1은 다섯 단계로 나눈다. 화면마다 커밋하고 실제 앱 전/후 �
     - 크기: `beetle-app.exe` 3,023,872 B → 3,026,944 B (+3 KB, +0.10%). 기준값은 U1d 결과의 기록이다.
     - 검증: `cargo test --workspace` 통과. 새 테스트: `transition.rs`(페이드 곡선과 단조성, 게임플레이에는
       덮개가 없다는 규칙, 화면이 바뀔 때만 시각이 리셋됨, 토스트 타임라인, 새 토스트가 이전 것을 교체,
-      토스트는 메뉴에서만 표시). 렌더 캡처 `select-toast`, `select-fade-mid`(`scratch/u1e/`).
+      토스트는 메뉴에서만 표시). 렌더 캡처 `select-toast`, `select-fade-mid`.
       `cargo test -p beetle-render --release --tests` 통과.
     - 실제 앱(격리 실행 폴더, `PostMessageW`로 키 입력, `PrintWindow`로 캡처, 실제 커서는 움직이지 않음):
-      F5 재스캔 후 선곡으로 돌아오며 덮개가 걷히는 중 토스트가 올라오고(`scratch/u1e/live/02-f5-toast-00.png`),
+      F5 재스캔 후 선곡으로 돌아오며 덮개가 걷히는 중 토스트가 올라오고,
       안정된 뒤 "곡 216개를 읽었습니다"가 보인다(`02-f5-toast-03.png`). 4 초 뒤 사라짐(`03-f5-toast-gone.png`).
       F12 키 설정 덮개 페이드(`04-keys-fade-00.png`), F1 프리셋 토스트(`05-keys-preset-toast.png`), 3.5 초 뒤
       사라짐(`06-keys-preset-toast-gone.png`). 종료 후 `beetle-app.exe`가 남지 않았다.
     - 한계: P 스크린샷 토스트와 끌어다 놓기 오류 토스트는 실제 앱에서 누르지 않았다(같은 함수 경로를 단위
       테스트와 코드로만 확인). 게임플레이→결과 페이드와 게임플레이 중 덮개 없음은 실제 앱으로 보지 못했다
-      (`gameplay()`는 덮개 호출이 없고 `fades_in(Gameplay)`는 false). 로딩→게임플레이 컷도 실제 앱으로는 확인하지 않았다.
+      (`gameplay`는 덮개 호출이 없고 `fades_in(Gameplay)`는 false). 로딩→게임플레이 컷도 실제 앱으로는 확인하지 않았다.
     - 알려진 점: 프리셋 토스트의 이름은 키 설정 상단의 프리셋 표시와 같은 `6K (A S D L ; ')`라서 모드 표시와 겹친다.
       문구 정리는 U2 옵션 개편 때 본다. 토스트는 3초 동안 모드 탭 일부를 가린다(의도된 임시 표시).
 
@@ -307,9 +307,9 @@ U2는 세 단계로 나눈다. U2a에서 옵션 구조를 바꾸고, U2b·U2c는
       `options_table.rs`(id 유일, 설명 있음, 두 표에 같은 행 없음, 열·그룹 규칙, ENTER 동작은 키 배치뿐,
       단계 함수의 범위와 왕복, FPS 순환), `settings.rs`(행·ESC 히트 영역, 한 배치), `select.rs`의 히트 영역
       (옵션·설정 버튼 포함), `transition.rs`(설정의 페이드·토스트). 글자 범위 테스트 통과.
-      렌더 캡처(`scratch/u2a/`): `select-options.png`(한 열 패널과 설명 카드), `settings-display.png`
+      렌더 캡처: `select-options.png`(한 열 패널과 설명 카드), `settings-display.png`
       (재시작 필요 값과 설명), `settings-keys.png`(키 배치 행 선택, 해당 없음 값).
-    - 실제 앱(격리 실행 폴더 `scratch/ux-before/run`, `PostMessageW`만 사용, 실제 커서 불변):
+    - 실제 앱(격리 실행 폴더, `PostMessageW`만 사용, 실제 커서 불변):
       - 상단 바 설정 버튼 클릭 → 설정 화면(`02-settings-by-click.png`).
       - 전체 볼륨 ↓4 →: 100% → 105%, 도움말 카드(`03-volume-plus.png`). ESC로 나오면 `config.dat`의
         `master_volume=1.05`로 저장되고 선곡으로 돌아온다(`04-back-after-esc.png`).
@@ -323,8 +323,8 @@ U2는 세 단계로 나눈다. U2a에서 옵션 구조를 바꾸고, U2b·U2c는
     - 알려진 점:
       - 키 배치 값이 `6K  6K (A S D L ; ')`로 모드 표기가 두 번 나온다. 프리셋 이름에 이미 모드가 들어 있어
         U1 때 옮긴 표시를 그대로 둔 것이다. U2b 전에 한 번만 정리한다.
-      - 합성 클릭은 winit의 "커서 나감"과 경합해 버려질 수 있다. 이동과 누름을 한 묶음으로 보내면 된다
-        (`scratch/u2a/live.ps1`). 마우스 휠 스크롤·화살표 버튼 클릭은 실제 앱에서 누르지 않았다(같은 함수
+      - 합성 클릭은 winit의 "커서 나감"과 경합해 버려질 수 있다. 이동과 누름을 한 묶음으로 보내면 된다.
+        마우스 휠 스크롤·화살표 버튼 클릭은 실제 앱에서 누르지 않았다(같은 함수
         경로를 키와 단위 테스트로만 확인).
       - 단위 테스트는 `AppState`를 만들 수 없어(창이 필요) 행별 값·단계는 순수 함수로만 확인했다.
         행마다 `step`이 실제 상태를 바꾸는지는 실행 중 확인한 행(볼륨, 레인 커버, 그래픽, 키 배치)에서만 본다.
@@ -349,7 +349,7 @@ U2는 세 단계로 나눈다. U2a에서 옵션 구조를 바꾸고, U2b·U2c는
     - 검증: `cargo test --workspace`, `cargo test -p beetle-render --release --tests` 통과, `cargo fmt --all -- --check` 통과.
       새 테스트: 환산 값·왕복·커버 범위(`skin.rs`), 옛 파일 이관·우선순위·범위 밖 값(`config.rs`), 단계 10 ms(`options_table.rs`),
       프리셋 이름(`input.rs`). 글자 범위 테스트 통과.
-      실제 앱(격리 `scratch/ux-before/run`, 옛 `hi_speed=1150.0` / `lane_cover_ratio=0.05`): 기동 후 `green_ms=490`,
+      실제 앱(격리 실행 폴더, 옛 `hi_speed=1150.0` / `lane_cover_ratio=0.05`): 기동 후 `green_ms=490`,
       `hi_speed` 줄 제거. 패널 커버 5 → 15%에서 그린 490 유지. 7K 자동 플레이에서 F10 3회로 커버 30%, 그린 490 유지(캡처는 저장소 밖 작업 폴더에 두었다).
     - 크기: `beetle-app.exe` 3,033,088 B → 3,033,600 B (+512 B).
     - 알려진 점: 실제 화면 위치를 재는 자동 비교는 하지 않았다(환산식은 필드 기하에서 유도). 키 배치 상세 화면의 프리셋 이름은 모드를 따로 표시하므로 그대로 뒀다.
@@ -357,8 +357,8 @@ U2는 세 단계로 나눈다. U2a에서 옵션 구조를 바꾸고, U2b·U2c는
   - [x] **진입**: 설정 · 판정의 판정 오프셋 행에서 ENTER(선택한 행의 클릭도 같다)로 측정 화면을 연다. 화살표는 여전히 값을 바꾼다. 측정 중에는 F6–F9 단축키와 휠이 설정을 바꾸지 않는다.
   - [x] **순수 로직** `crates/beetle-app/src/calibration.rs`: 박 일정, 가장 가까운 박 맞추기, 이상값 제외, 평균·편차, 제안값의 반올림과 범위. 오디오 없이 단위 테스트한다.
   - [x] **클릭 소리**: 코드로 만든 한 종류(1200 Hz, 30 ms, 6 ms 지수 감쇠). 측정을 열 때 `SampleBank`에 등록하고(INV-3), 측정 전용 `AudioEngine`으로 `PlaySample` 명령을 보낸다. 오디오 콜백과 믹서는 바꾸지 않았다. 콜백에 새 락·할당은 없고, 명령 큐(rtrb)만 쓴다.
-  - [x] **박 일정**: 120 BPM(0.5 s 간격). 첫 클릭은 측정을 연 오디오 시각 + 1.0 s다. k번째 클릭의 공칭 시각은 `start + k × 0.5 s`이고, 매 프레임 `tick()`이 공칭 시각이 지난 클릭을 큐에 넣는다. 게임플레이 키음과 같은 경로다.
-  - [x] **입력 시각**: 키를 처리하는 순간의 `AudioClock::current_time_seconds()`에서 가장 가까운 박의 공칭 시각을 뺀다(ms). 준비 박 0–3번의 입력은 세지 않는다. ±150 ms 밖의 입력과 같은 박에 두 번째로 누른 입력은 무시한다. 입력은 스페이스, 엔터, 선택한 곡 모드의 레인 키이며 반복 입력은 뺀다. 16개를 모으면 측정이 끝나고 클릭이 멈춘다. R은 다시, ESC는 취소, 완료 뒤 ENTER는 적용이다.
+  - [x] **박 일정**: 120 BPM(0.5 s 간격). 첫 클릭은 측정을 연 오디오 시각 + 1.0 s다. k번째 클릭의 공칭 시각은 `start + k × 0.5 s`이고, 매 프레임 `tick`이 공칭 시각이 지난 클릭을 큐에 넣는다. 게임플레이 키음과 같은 경로다.
+  - [x] **입력 시각**: 키를 처리하는 순간의 `AudioClock::current_time_seconds`에서 가장 가까운 박의 공칭 시각을 뺀다(ms). 준비 박 0–3번의 입력은 세지 않는다. ±150 ms 밖의 입력과 같은 박에 두 번째로 누른 입력은 무시한다. 입력은 스페이스, 엔터, 선택한 곡 모드의 레인 키이며 반복 입력은 뺀다. 16개를 모으면 측정이 끝나고 클릭이 멈춘다. R은 다시, ESC는 취소, 완료 뒤 ENTER는 적용이다.
   - [x] **이상값 제외**: 중앙값에서 `3 × max(1.4826 × MAD, 10 ms)`보다 먼 입력은 평균에서 뺀다(입력이 4개 미만이면 하지 않는다). 10 ms 바닥값은 오디오 시계가 장치 버퍼 단위로 움직여, 입력이 이웃한 두 단계에 걸치는 경우를 살리려고 둔 것이다.
   - [x] **부호 규약**: 판정은 `judged_time(audio, offset) = audio + offset / 1000`을 노트 시각과 비교한다. 게임플레이의 두 곳(`gameplay.rs`, `handlers/gameplay.rs`)이 이 함수를 쓴다. 평균 오차가 +20 ms(늦게 누름)이면 제안값은 -20 ms다. 테스트 `suggestion_cancels_a_late_press_in_the_real_judge`(`calibration.rs`)는 실제 `JudgeEngine`으로 같은 입력을 오프셋 0과 제안값에서 각각 판정해, +20 ms가 0 ms가 되는 것을 확인한다.
   - [x] **범위와 단계**: 제안값은 1 ms 단위로 반올림하고 -100…+100 ms에 맞춘다. 두 값은 `JUDGE_OFFSET_MAX_MS`, `JUDGE_OFFSET_STEP_MS`로 설정 행과 공유한다.
@@ -370,8 +370,8 @@ U2는 세 단계로 나눈다. U2a에서 옵션 구조를 바꾸고, U2b·U2c는
     - 마우스 클릭은 측정 입력으로 세지 않는다. 키만 센다.
   - 결과 (2026-10-10):
     - 검증: `cargo test --workspace` 통과, `cargo test -p beetle-render --release --tests` 통과, `cargo fmt --all -- --check` 통과. 새 테스트: `calibration.rs` 13개(박 일정, 매칭, 연속 입력, 이상값, 제안값, 펄스, 실제 판정 부호 규약), `screens/calibrate.rs` 3개(히트 영역, 한 배치), `options_table.rs` 활성화 규칙(판정 오프셋 행 추가). 글자 범위 테스트 통과.
-    - 캡처(WARP, `scratch/u2c/`): `settings-calibrate.png`(측정 중, 준비 뒤 9번째 입력, 제외 입력 하나), `settings-calibrate-done.png`(완료, 제안값과 적용·다시·취소). 완료 캡처는 표시용으로 마크를 9개만 넣었다.
-    - 실제 앱(격리 `scratch/ux-before/run`, PostMessageW와 PrintWindow만 사용, 실제 커서 불변): 설정 판정 행에서 ENTER → 준비 → 측정 → 완료 → ENTER 적용(토스트 "판정 오프셋을 -40 ms로 맞췄습니다") → `config.dat`에 `judge_offset_ms=-40.0`. 같은 방법으로 다시 열고 ESC로 취소하면 값은 그대로다. 종료 후 `beetle-app.exe` 프로세스 0개. 입력은 PowerShell이 0.5 s 격자에 맞춰 보낸 것이라 측정값(실행마다 -40, -42, -52 ms)은 정확도를 보여 주지 않는다.
+    - 캡처(WARP): `settings-calibrate.png`(측정 중, 준비 뒤 9번째 입력, 제외 입력 하나), `settings-calibrate-done.png`(완료, 제안값과 적용·다시·취소). 완료 캡처는 표시용으로 마크를 9개만 넣었다.
+    - 실제 앱(격리 실행 폴더, PostMessageW와 PrintWindow만 사용, 실제 커서 불변): 설정 판정 행에서 ENTER → 준비 → 측정 → 완료 → ENTER 적용(토스트 "판정 오프셋을 -40 ms로 맞췄습니다") → `config.dat`에 `judge_offset_ms=-40.0`. 같은 방법으로 다시 열고 ESC로 취소하면 값은 그대로다. 종료 후 `beetle-app.exe` 프로세스 0개. 입력은 PowerShell이 0.5 s 격자에 맞춰 보낸 것이라 측정값(실행마다 -40, -42, -52 ms)은 정확도를 보여 주지 않는다.
     - 크기: `beetle-app.exe` 3,033,600 B(U2b 결과) → 3,050,496 B (+16,896 B, +0.56%). `bpm-gui.exe`는 4,677,120 B(이전 빌드, 같은 커밋 기준으로 다시 재지 않음) → 4,832,256 B. 공유 렌더 코드가 들어가 커졌다.
 
 ### U3 — 선곡 개편 (완료)
@@ -389,7 +389,7 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
   - [x] **상세 패널의 클리어 램프 분포**: 넣지 않았다(곡 수만 보인다). U3d에서 넣었다.
   - 결과 (2026-10-10):
     - 테스트: `folders.rs` 16개(트리 모양, 빈 폴더 생략, 개수, 난이도표 레벨 순서, 리프·가지 목록, 검색, 저장 폴더 대체, 형제 이동 순환, 빵부스러기, 설정 형식, 커서 복귀). `config.rs`에 기본값·읽기 테스트. `d3d11_select.rs`에 폴더 캡처 3장(`select-folder-root`, `select-folder-level`, `select-folder-leaf`). `cargo test --workspace`, `cargo test -p beetle-render --release --tests` 통과.
-    - 실제 앱(격리 `scratch/ux-before/run`, `PostMessageW`로 키, `PrintWindow`로 캡처, 실제 커서는 움직이지 않음): 시작 시 저장된 폴더(전체 곡) 복원, ESC → 루트(`a2`), ↓↓ ENTER → 레벨 목록(`a4`), ↓×12 → 12(`b2`), ENTER → 12의 곡(`b3`), F3 → 13(`b4`, 빵부스러기 `전체 > 레벨 > 13`), 저장 폴더 `level/13`으로 재시작하면 그 곡 목록이 열림(`c1`), 리프에서 ENTER → 곡 로딩 시작(`c4`). 종료 후 `beetle-app.exe` 프로세스 없음.
+    - 실제 앱(격리 실행 폴더, `PostMessageW`로 키, `PrintWindow`로 캡처, 실제 커서는 움직이지 않음): 시작 시 저장된 폴더(전체 곡) 복원, ESC → 루트(`a2`), ↓↓ ENTER → 레벨 목록(`a4`), ↓×12 → 12(`b2`), ENTER → 12의 곡(`b3`), F3 → 13(`b4`, 빵부스러기 `전체 > 레벨 > 13`), 저장 폴더 `level/13`으로 재시작하면 그 곡 목록이 열림(`c1`), 리프에서 ENTER → 곡 로딩 시작(`c4`). 종료 후 `beetle-app.exe` 프로세스 없음.
     - 한계: **빵부스러기 클릭은 실제 앱에서 확인하지 못했다.** 이번 세션에서는 합성 마우스 입력(이동·누름, 이동 뒤 반복 이동, 호버 포함)이 앱 창에 반영되지 않았다(행 클릭도 같다). U1·U2 기록에서는 같은 방식이 통했으므로 하네스 쪽 원인으로 보지만 확인하지 못했다. 클릭 처리는 키의 `go_to_crumb`를 그대로 부르고 히트 영역은 `select.rs` 테스트로 확인했다.
     - 폴더 행 탭의 색은 `theme::BLUE` 한 가지다. 곡 행의 난이도 색과 겹치지 않게 하려고 골랐다.
     - 크기: `beetle-app.exe` 3,050,496 B(U2c 기록) → 3,070,464 B (+19,968 B, +0.65%). 이번 작업 전 빌드를 다시 재지 않아 기준값은 U2c 기록이다.
@@ -402,7 +402,7 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
         (넣으려면 곡 캐시 형식을 바꿔야 한다). 난이도 색은 `theme::level_tier`(레벨의 함수)를 그대로 쓴다.
         묶음 행은 첫 채보의 정렬 자리에 놓인다. 채보를 바꿔도 행이 움직이지 않는다.
   - [x] **데이터 모델**: `ListEntry::Group { key, title, charts, selected }`, `SelectRow::Group { title, charts, selected }`.
-        `ListEntry::song()`이 묶음의 선택 채보를 돌려주므로 재생·리플레이·미리듣기·재킷은 기존 경로를 그대로 따른다.
+        `ListEntry::song`이 묶음의 선택 채보를 돌려주므로 재생·리플레이·미리듣기·재킷은 기존 경로를 그대로 따른다.
   - [x] **키**: 묶음 행에서 ←/→는 채보를 바꾼다(끝에서 순환). BKSP·ESC는 한 단계 위로 간다. 폴더 행과 묶지 않은 곡 행의
         ←/→는 U3a와 같다(← 위, → 폴더 열기).
   - [x] **클릭**: 묶음 행의 칩과 상세 패널 위 난이도 탭(`HitId::ChartTab { row, pos }`)이 키와 같은 `choose_chart`를 부른다.
@@ -414,7 +414,7 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
   - [x] **개수**: 하단 `N / M 곡`은 행 기준(묶음은 한 행)이다. 폴더 상세에 채보 수는 넣지 않았다(곡 수만 보인다).
   - 결과 (2026-10-10):
     - **Step 0 (마우스 회귀 점검): 앱 회귀가 아니다.** HEAD(01ec0fb)에서 이동·누름·뗌을 쉼 없이 한 묶음으로 보내면
-      설정 버튼과 곡 행 클릭이 모두 반영된다(`scratch/u3b/s1-after-settings-click.png`, `s2-A-row2-nopause.png`).
+      설정 버튼과 곡 행 클릭이 모두 반영된다(`s2-A-row2-nopause.png`).
       이동 뒤 150 ms를 쉬고 누르면 누름이 버려지고(`s3-B-row3-pauses.png`, 행이 그대로), 이동만 보내고 400 ms를 기다리면
       호버 강조도 보이지 않는다(`s4-hover-row1.png`). 이동 직후 쉼 없이 누르면 선택된다(`s5`). 원인은 하네스의 타이밍으로 보인다.
       실제 커서가 창 밖에 있어 Windows가 WM_MOUSELEAVE를 보내고, 쉬는 동안 이 메시지가 도착하면 앱의 커서 위치가 비고 앱은
@@ -423,10 +423,10 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
     - 크기: `beetle-app.exe` 3,070,464 B(U3a 기록) → 3,090,432 B (+19,968 B, +0.65%). 기준은 U3a 기록이고 HEAD를 다시 빌드해 재지 않았다.
     - 검증: `cargo test --workspace`, `cargo test -p beetle-render --release --tests`, `cargo fmt --all -- --check` 통과.
       새 테스트: `folders.rs`(`base_title`, `song_folder`, `group_key`, 묶음 순서·자리, 기억한 채보와 데모, 리프·검색 묶음과 `row_showing`),
-      `config.rs`(`chart_choice` 왕복과 잘못된 줄 무시). 렌더 캡처 `select-group-7k`, `select-group-14k`
-      (`scratch/u3b/captures/`): 묶음 행의 칩, 선택한 칩 채움, 상세 패널의 난이도 탭 줄.
-    - 실제 앱(격리 `scratch/ux-before/run`, PostMessageW로 키·클릭, PrintWindow 캡처, 실제 커서 불변):
-      `baby` 검색 → Baby 묶음 한 행(8K 1·6·13·17·21, 5채보, `scratch/u3b/live/p2-01`). → 키로 1 → 6(`04-right-chart1.png`,
+      `config.rs`(`chart_choice` 왕복과 잘못된 줄 무시). 렌더 캡처 `select-group-7k`, `select-group-14k`:
+      묶음 행의 칩, 선택한 칩 채움, 상세 패널의 난이도 탭 줄.
+    - 실제 앱(격리 실행 폴더, PostMessageW로 키·클릭, PrintWindow 캡처, 실제 커서 불변):
+      `baby` 검색 → Baby 묶음 한 행(8K 1·6·13·17·21, 5채보). → 키로 1 → 6(`04-right-chart1.png`,
       `chart_choice` 줄 생김), ← 로 되돌리면 줄이 사라짐(`05`). 칩 클릭 8K 13, 상세 탭 클릭 8K 17(`p2-02`, `p2-03`).
       ENTER → 로딩 카드 OVERJOY 17 · Baby(`p2-04`, `p2-05`). 앱을 다시 켜서 같은 검색을 하면 8K 17이 선택되어 있다(`p3-01`).
       키 모드 → 8K 폴더에서 같은 묶음을 검색해도 8K 17이다(`p4-01`). 종료 후 `beetle-app.exe` 프로세스 없음.
@@ -465,12 +465,12 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
     - 테스트: `filters.rs` 9개(기본값, 모드 집합, 레벨 범위, 미플레이·미클리어, 레벨 단계, 최소 칸, 최대 칸, 엇갈림 금지, 라이브러리에 없는 레벨).
       `folders.rs` 2개 추가(통과 마스크가 트리·검색·결과 수에 반영됨, 모드 목록과 `mode_from_id`). `config.rs` 1개(필터 왕복과 기본값).
       `cargo test --workspace`, `cargo test -p beetle-render --release --tests`, `cargo fmt --all -- --check` 통과.
-    - 렌더 캡처 5장(`d3d11_select.rs`의 `song_select_filter_and_sort_views`, `scratch/u3c/captures/`):
+    - 렌더 캡처 5장(`d3d11_select.rs`의 `song_select_filter_and_sort_views`):
       `select-sort-menu`(정렬 메뉴), `select-filter-chips`(모드 7K, 레벨 12 이상, 미플레이만), `select-filter-focus`(7K 칩에 포커스),
       `select-search-count`(검색 `a`, `6곡 찾음`), `select-empty-filter`(필터로 빈 목록, `초기화`). 1280×720에서 잘리거나 겹친 곳은 없다.
       처음에는 필터 줄이 상단바 구분선(y 64)을 가로질러 글자가 지워져 보였다. 그래서 y 70으로 내렸다.
-    - 실제 앱(격리 `scratch/ux-before/run`, PostMessageW 클릭·키, PrintWindow 캡처, 실제 커서 불변):
-      - 정렬 값 클릭 → 메뉴(`scratch/u3c/live/b1-sort-open.png`), `클리어` 클릭 → 정렬 값이 바뀌고 메뉴가 닫힘(`b2`).
+    - 실제 앱(격리 실행 폴더, PostMessageW 클릭·키, PrintWindow 캡처, 실제 커서 불변):
+      - 정렬 값 클릭 → 메뉴, `클리어` 클릭 → 정렬 값이 바뀌고 메뉴가 닫힘(`b2`).
       - 메뉴가 열린 상태에서 바깥 클릭 → 닫힘, 정렬 그대로(`d1-outside-click-closed.png`). ESC → 닫힘(`d2-esc-closed.png`).
       - 미플레이만 클릭(`b4`). 7K 칩 클릭 → 폴더 개수가 23곡으로 줄고 `23곡 찾음`, 초기화 칩이 나타남(`b5-unplayed-7k.png`).
       - 앱 재시작 → 필터(7K·미플레이만)와 정렬(클리어)이 그대로(`c1-restart-kept.png`). 초기화 클릭 → 216곡으로 돌아옴(`c2-reset-click.png`).
@@ -511,17 +511,16 @@ U3는 네 단계로 나눈다. U3a에서 폴더 구조를 바꾸고, U3b는 곡 
     - `cargo test --workspace`, `cargo test -p beetle-render --release --tests`, `cargo fmt --all -- --check` 통과.
       새 테스트: `select.rs`(창 위치, 휠, 클릭 회귀, 도움말·안내·끌어다 놓기 한 묶음, 도움말 표의 키·캡션), `folders.rs`(램프 분포와 분기 합), `handlers/song_select.rs`(bpm-gui 위치, `?`·H 규칙).
       글자 범위 테스트 통과(새 문자열 전부 KR 폰트).
-    - 렌더 캡처(`target/select-*.bmp` → `scratch/u3d/*.png`): `select-help`, `select-drop`, `select-guide`, `select-folder-lamps`, `select-noplay`(미플레이 행).
+    - 렌더 캡처(`target/select-*.bmp`를 PNG로): `select-help`, `select-drop`, `select-guide`, `select-folder-lamps`, `select-noplay`(미플레이 행).
       읽어서 확인했다. `select-folder-root`는 픽스처 폴더의 램프가 0이라 분포가 그려지지 않는다(앱에서는 합이 곡 수와 같다).
       도움말이 전체 목록 위에 뜨면 드로우콜이 두 개가 된다(아래 한계).
-    - 실제 앱(`scratch/ux-before/run`, PostMessageW·PrintWindow, 실제 커서 불변. 클릭은 이동 한 칸 옮긴 뒤 누름, 실행 전 `folder_path`를 루트로 초기화.
-      결과 캡처는 `scratch/u3d/live-final/`):
+    - 실제 앱(격리 실행 폴더, PostMessageW·PrintWindow, 실제 커서 불변. 클릭은 이동 한 칸 옮긴 뒤 누름, 실행 전 `folder_path`를 루트로 초기화):
       - 전체 곡에서 여섯째 행 클릭 → 선택만 되고 목록이 그대로(`a1-row-selected.png`). 같은 자리를 다시 클릭 → 그 행의 로딩 화면(`a2`: ABYSSAL // COSMOS 6K 23).
         같은 실험을 수정 전 커밋(`84ed892`)으로 하면 두 번째 클릭이 다른 행(ALL NIGHT)을 골라 버그가 재현된다.
       - 폴더 행 두 번 클릭 → 키 모드 열림, 빵부스러기 `전체 > 키 모드`, 램프 분포 `4K` 16곡 = 1+1+14(`b1`).
       - `?` 열림(`b2`), ESC 닫힘(`b3`), 패널 바깥 클릭 닫힘(`b4`), 푸터 `?` 클릭 열림(`b5`).
       - 휠 3칸 아래: 창이 3줄 내려가고, 선택은 맨 위 줄로 옮겨졌다. 목록은 가운데로 다시 맞추지 않는다(`c2`).
-      - 빈 서재(`scratch/u3d/empty-run`, 곡 없음, 표 없음): 안내 화면(`e1`). `곡 관리자 열기` 클릭 → `bpm-gui.exe` 실행 → WM_CLOSE로 종료(`e2`).
+      - 빈 서재(곡 없음, 표 없음): 안내 화면(`e1`). `곡 관리자 열기` 클릭 → `bpm-gui.exe` 실행 → WM_CLOSE로 종료(`e2`).
         `다시 읽기` 클릭 → "곡 1개를 읽었습니다" 토스트(`e4`, 데모만 집계된 값).
       - 램프 분포 합: 전체 곡 216 = 4 + 1 + 5 + 206. 키 모드 216 = 4 + 1 + 5 + 206(`k1`). 수정 전 빌드에서는 키 모드가 217로 나왔다.
         데모 곡이 5K와 7K에 같이 있어 자식 합을 쓰면 한 번 더 셌기 때문이다. 고유 곡 수로 바꿔 고쳤다.
@@ -585,10 +584,10 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
     새 테스트: `play.rs`(`ready_alpha` 구간과 1.5 s 규칙, 첫 노트 계산, 한 드로우콜), `config.rs`(키 안내 알파와 순환,
     설정 왕복), 캡처 `d3d11_play.rs::gameplay_hud_variants`(왼쪽·가운데 BGA 없음, READY, 그린·커버 readout, FULL COMBO·FAILED
     배너, 키 안내 끔). 모든 캡처 프레임은 드로우콜 1개다.
-  - 렌더 캡처(`scratch/u4/`, 1280x720, PNG 전부 확인): `play-7k-nobga-left-timeline`, `play-7k-nobga-center`,
+  - 렌더 캡처(1280x720, PNG 전부 확인): `play-7k-nobga-left-timeline`, `play-7k-nobga-center`,
     `play-7k-ready`, `play-7k-readout-green`, `play-7k-readout-cover`, `play-7k-banner-fullcombo`,
     `play-7k-banner-failed`, `play-14k`(키 안내가 스펙트럼과 겹치던 문제를 고친 뒤). 기존 `play-7k`, `play-paused`도 다시 확인.
-  - 실제 앱(격리 `scratch/ux-before/run`, `PostMessageW` 키·클릭, `PrintWindow` 캡처, 실제 커서 불변. `scratch/u4/live/`):
+  - 실제 앱(격리 실행 폴더, `PostMessageW` 키·클릭, `PrintWindow` 캡처, 실제 커서 불변):
     - 자동 플레이 `Beetle Demo Track`(7K, 36 노트, 150 BPM): 시작 0 s에 키 안내 줄이 보이고(`seq/f000`), 1.8 s에도 보이며,
       2.8 s 무렵에는 사라졌다(`seq/f005`, `seq/f008`).
     - F3 → `그린 1470 ms`(`seq/f028`, 9.8 s). F10 → `커버 35%`(`seq/f032`, 11.1 s).
@@ -628,7 +627,7 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
   램프가 좋아졌을 때는 `램프 갱신`, 배너(클리어 판정 아래)는 `신기록`(`NEW_RECORD`). 태그는 모두 9 px로
   같은 크기다(이전 8 px).
 - [x] **저장 한 번**(U4 잔여): `gameplay::PlayEndGuard`가 플레이의 끝을 한 번만 받아들인다. `finish_gameplay`가
-  `take()`로 확인하고, 배너 중이거나 배너를 ENTER로 건너뛴 뒤 들어온 끝 신호는 무시한다. 새 플레이에서
+  `take`로 확인하고, 배너 중이거나 배너를 ENTER로 건너뛴 뒤 들어온 끝 신호는 무시한다. 새 플레이에서
   `reset`한다. 테스트: 끝 → 건너뛰기 → 다시 끝 → 저장 1회.
 - 결과 (2026-10-10):
   - 크기: `beetle-app.exe` 3,128,320 B(HEAD `6ee9239`를 같은 조건으로 다시 빌드해 잰 값) → 3,132,928 B
@@ -638,11 +637,11 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
     상한에서의 실패, 샘플링 중 재할당 없음), `gameplay.rs`(PlayEndGuard 2개), `stage_result.rs`(조밀한 추이를
     포함한 프레임이 한 배치), `d3d11_result.rs`(GROOVE 클리어 + 추이, HARD 실패 + 마커, HARD 클리어, 자동 플레이,
     옵션 패널 위 — 모두 드로우콜 1).
-  - 렌더 캡처(`scratch/u5/`, 1280×720, PNG 다섯 장 모두 확인): `result-clear.png`(추이·램프 갱신·신기록),
+  - 렌더 캡처(1280×720, PNG 다섯 장 모두 확인): `result-clear.png`(추이·램프 갱신·신기록),
     `result-failed.png`(실패 마커, 실패선), `result-hard-clear.png`(HARD 클리어, 바닥 실패선),
     `result-auto.png`(자동 플레이, 평평한 100%), `result-options.png`(옵션 패널 위, 새 옵션으로 다시 하기 버튼).
-  - 실제 앱(`scratch/ux-before/run`, `PostMessageW` 키·클릭, `PrintWindow` 캡처, 실제 커서 불변, 자동 플레이
-    `Beetle Demo Track`, 게이지 설정을 HARD에서 시작): 결과 추이(`scratch/u5/live/03-result-auto.png`),
+  - 실제 앱(격리 실행 폴더, `PostMessageW` 키·클릭, `PrintWindow` 캡처, 실제 커서 불변, 자동 플레이
+    `Beetle Demo Track`, 게이지 설정을 HARD에서 시작): 결과 추이,
     TAB → 게이지 HARD → GROOVE → 패널(`05-…`), ENTER → GROOVE로 다시 시작(`06-…`: 3 s 뒤 게이지 바 61%.
     HARD였다면 100%), 두 번째 결과의 추이가 20%에서 올라 80% 기준선을 넘음(`07-result-2.png`),
     R로 다시 시작(`08-…`), ENTER → 선곡(`09-…`, 게이지 칩 GROOVE).
@@ -659,7 +658,7 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
 - 원인: devtools의 `BEETLE_CAPTURE_SCREEN=gameplay`는 게임플레이에 들어간 뒤에야 캡처·fps를 찍는다. 앱은
   곡을 스스로 시작하지 않으므로, 선곡에서 ENTER를 보내야 한다. U4의 실행은 이 ENTER가 들어가지 않았다(추정).
   이번에 확인한 점: 검색창이 열린 상태의 ENTER는 검색을 확정할 뿐 곡을 시작하지 않는다(두 번째 ENTER에 시작).
-  또 `Boot`(곡 목록 읽기)가 끝나기 전 ENTER도 버려진다. 실행 스크립트는 `scratch/u5/fps.ps1`.
+  또 `Boot`(곡 목록 읽기)가 끝나기 전 ENTER도 버려진다.
 - 조건: 1280×720, 창 모드, 릴리스, 프레임 제한 해제(`target_fps=0`), 자동 플레이, 10 s 측정.
   BGA 곡은 `虹のわすれもの`(7K 2, 184노트, 영상 BGA), BGA 없는 곡은 `Beetle Demo Track`(7K, 36노트).
 
@@ -688,15 +687,15 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
 - [x] **2. 토스트 자리** (`9f9089c`, `fix(app,render): toasts no longer cover controls`): `ToastAnchor`.
       선곡·결과·설정은 **푸터 왼쪽**(x 140 단위, 푸터 높이만큼 채움: 푸터 왼쪽은 선곡의 곡 수 말고는 비어 있다).
       키 설정은 **모드 탭 아래 띠**(y 152 단위, 탭과 안내 줄 아래, 건반 위). 이전에는 선곡 필터 줄과 키 설정 모드 탭을 덮었다.
-      실제 앱 확인: 키 설정 F1 프리셋 토스트가 탭 아래에 뜨고 건반을 가리지 않음(`scratch/u6/live/keys-toast.png`),
-      선곡 F5 재스캔 토스트가 푸터 왼쪽에 뜸(`scratch/u6/captures/select-toast.png`).
+      실제 앱 확인: 키 설정 F1 프리셋 토스트가 탭 아래에 뜨고 건반을 가리지 않음,
+      선곡 F5 재스캔 토스트가 푸터 왼쪽에 뜸.
 - [x] **3. 곡 수** (`04b54f8`, `fix(render): song select footer counts charts like the search result`): **단위는 채보(곡)다.**
       푸터 `N / M 곡`: N = 보이는 목록의 채보 수(묶음 행은 묶인 채보 수, 폴더 행은 폴더 안 곡 수), M = 라이브러리 전체 채보.
       이미 "N곡 찾음"이 채보 수였으므로 같은 단위다. 폴더만 있는 목록은 `N 폴더`를 그대로 둔다.
       전체 곡 216 / 필터 7K·미플레이만 23(`N / 216 곡`), 검색 결과 0은 `0 / 216 곡`. 단위 테스트 `footer_count_is_in_charts`.
       "전체 M곡 + 행 N" 방식은 쓰지 않았다(행 기준 전체 수는 라이브러리 전체를 다시 묶어야 해서 계산이 두 벌이 된다).
 - [x] **4. 판정 색 (색각)**: **옵션을 넣지 않았다**(결론: 이미 구별된다). 방법: `theme.rs`의 토큰 값을 Viénot·Brettel 계열
-      선형 RGB 행렬(protan·deutan)로 바꾸고 CIE76 ΔE를 쟀다(`scratch/u6/cvd.py`, 근사치). 인접 판정 최소 ΔE:
+      선형 RGB 행렬(protan·deutan)로 바꾸고 CIE76 ΔE를 쟀다(근사치). 인접 판정 최소 ΔE:
       | 쌍 | 정상 | 적색색약 | 녹색색약 |
       |---|---|---|---|
       | PGREAT–GREAT | 42 | 29 | 23 |
@@ -710,8 +709,8 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
 - [x] **추가 요청: 그린 넘버 값 표기** (`a1bd74c`, `fix(app,render): show the green number without the 그린 word`):
       옵션 칩은 `1470`, 게임플레이 readout은 `1470 ms`. 라벨(`그린 넘버`, 키 안내 `1/2 그린 넘버`, `READY` 안내)은 그대로다.
       `CHIP_GREEN`·`READOUT_GREEN`만 바꿨고, 테스트 픽스처와 주석도 맞췄다. 선곡 칩은 라벨 없이 숫자만 남아, 옆의 `REGULAR`·`HARD`와
-      섞여 읽힌다는 점을 확인해 달라(캡처 `scratch/ux-after/songselect.png`).
-- [x] **5. 측정** (`scratch/u6/fps/results.txt`, 1280×720 창, 프레임 제한 해제(`target_fps=0`), 릴리스, 10 s 창).
+      섞여 읽힌다는 점을 확인해 달라.
+- [x] **5. 측정** (1280×720 창, 프레임 제한 해제(`target_fps=0`), 릴리스, 10 s 창).
       | 화면 | 하드웨어 | WARP | 비고 |
       |---|---|---|---|
       | 부팅 | 60 | 측정 안 함 | 캐시 없는 전체 스캔 0.5 s, 부팅 화면은 60 Hz로 돈다 |
@@ -732,8 +731,8 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
 - [x] **6. AGENTS.md §4** (`48b560d`, `docs(agents): module notes for the render and app UI pieces`): `beetle-render`에 `screens/`·문자열 표·
       `hit.rs`·`theme.rs` 토큰 규칙을, `beetle-app`에 폴더 트리·필터·곡 묶음, `handlers/`(키·마우스 공용 함수), `ime.rs`,
       `calibration.rs`, `transition.rs`를 한 줄씩 추가했다. 불변식·의존성 정책은 바꾸지 않았다.
-- [x] **7. 전후 캡처** (`scratch/ux-after/`, 나란히 놓은 PNG는 `scratch/ux-compare/`, 합성은 `scratch/ux-compare/compose.ps1` (System.Drawing)).
-      실행 폴더는 `scratch/ux-before/run/`이고 `config.dat`는 매번 같은 복사본으로 되돌렸다. 짝 목록(왼쪽 전, 오른쪽 후):
+- [x] **7. 전후 캡처** (전후를 나란히 놓은 PNG는 System.Drawing으로 합성).
+      실행 폴더는 격리 실행 폴더이고 `config.dat`는 매번 같은 복사본으로 되돌렸다. 짝 목록(왼쪽 전, 오른쪽 후):
       `boot`, `songselect`, `select-options`, `select-exit`, `loading`, `play-7k`(자동, `Beetle Demo Track`), `result`(자동), `keyconfig`.
       새 화면: `settings`, `folder-root`(왼쪽은 검은 칸, 전 버전에 없음). 주의: `folder-root`는 ESC로 만든 루트 목록이고,
       `songselect`는 저장된 `folder_path=all` 상태다.
@@ -743,7 +742,7 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
 #### U6 검증
 - `cargo test --workspace` 전부 통과, `cargo test -p beetle-render --release --tests` 통과, `cargo fmt --all -- --check` 통과.
 - 새 테스트: `no_screen_draws_text_below_the_floor`, `footer_count_is_in_charts`. 기존 글자 범위 테스트 통과.
-- 렌더 캡처(`scratch/u6/captures/`, 전부 PNG로 확인): 결과 신기록 태그 위치, 게임플레이 타임라인 제목 위치, 선곡·키 설정·설정·도움말·로딩.
+- 렌더 캡처(전부 PNG로 확인): 결과 신기록 태그 위치, 게임플레이 타임라인 제목 위치, 선곡·키 설정·설정·도움말·로딩.
 - 실행 뒤 `beetle-app.exe` 프로세스 없음. 워크트리 없음. 실제 커서 불변(PostMessageW·PrintWindow만 사용).
 
 #### 남은 일 (U6 이후)
@@ -772,7 +771,7 @@ U4는 두 커밋이다. 먼저 크기 원인을 줄이고(커밋 `22a66af`), 그
   - 렌더 텍스트 크기: 태그·칩은 `TextStyle::new(11.0 * s)` 리터럴로 남아 있다(테스트가 리터럴 값을 본다).
   - `beetle-app.exe`가 1 MB 목표를 넘은 상태(3.13 MB). 줄일 방법은 따로 측정해서 정한다.
 - **범위 밖 문제(U3b에서 발견)**
-  - ~~라이브러리 검색에 `AIRSHAVER`가 나오지 않는다~~ → **원인 확인: (c) 의도된 동작.** `songs/AIRSHAVER.bmsp`는 설치되지 않은 패키지다. 스캐너(`scanner.rs`)는 폴더에서 `bms/bme/bml/pms`만 읽고, 패키지는 레지스트리의 활성 상태만 읽는다(942634e). `packages/`에는 `registry.json`이 없어 활성 패키지가 0개다(`bpm list`: "No packages installed."). Baby·514nm 등은 사용자가 등록한 라이브러리 폴더(`bpm library list`로 확인)의 `.bms`다. 격리 실험(`scratch/airshaver-run`, 복사본 설치)에서는 `bpm install` 뒤 `bpm songs`에 AIRSHAVER(6채보: 7K·14K)가 나왔다. 코드 변경 없음. 제안: 재스캔(F5)이나 부팅 때 `songs/`에 설치되지 않은 `.bmsp`가 있으면 토스트로 "설치되지 않은 패키지 N개: AIRSHAVER.bmsp — `bpm install`로 설치" 안내. 의미 변경은 하지 않았다. 제안대로 토스트를 추가함 (876487e).
+  - ~~라이브러리 검색에 `AIRSHAVER`가 나오지 않는다~~ → **원인 확인: (c) 의도된 동작.** `songs/AIRSHAVER.bmsp`는 설치되지 않은 패키지다. 스캐너(`scanner.rs`)는 폴더에서 `bms/bme/bml/pms`만 읽고, 패키지는 레지스트리의 활성 상태만 읽는다(942634e). `packages/`에는 `registry.json`이 없어 활성 패키지가 0개다(`bpm list`: "No packages installed."). Baby·514nm 등은 사용자가 등록한 라이브러리 폴더(`bpm library list`로 확인)의 `.bms`다. 격리 실험(복사본 설치)에서는 `bpm install` 뒤 `bpm songs`에 AIRSHAVER(6채보: 7K·14K)가 나왔다. 코드 변경 없음. 제안: 재스캔(F5)이나 부팅 때 `songs/`에 설치되지 않은 `.bmsp`가 있으면 토스트로 "설치되지 않은 패키지 N개: AIRSHAVER.bmsp — `bpm install`로 설치" 안내. 의미 변경은 하지 않았다. 제안대로 토스트를 추가함 (876487e).
   - ~~노트 수 1,412 vs 1,440~~ → **수정됨.** 원인: 로딩 카드가 CN 기준 `notes_count`를, 선곡 상세 패널이 LN 규칙별 `notes_for`를 썼다. 이제 모든 화면이 플레이가 실제로 쓸 규칙의 개수를 쓴다(`Ruleset::resolve(ln_mode, 설정)`, 리플레이는 기록된 규칙). 로딩 카드는 `AppState::play_ruleset`으로 규칙을 정하고 `SongMetadata::notes_count_for`로 센다. `notes_count`는 판정기 CN 합계와 같게 맞췄고(지뢰 제외), `ln_count`는 머리 수 대신 꼬리 수로 세서 LN 개수가 판정기 LN 합계와 정확히 같다(LNOBJ로 짝 없는 꼬리가 있는 채보 포함). 캐시 형식이 바뀌어 `#BEETLE_SONGS_V7`. 테스트: `judge::tests::every_screen_count_matches_the_judge_under_each_ln_option`.
 
 순서 근거: U1이 없으면 U2~U5에서 마우스·IME·문자열을 화면마다 따로 붙이게 된다.
