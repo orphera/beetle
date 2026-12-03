@@ -229,19 +229,6 @@ pub fn caption(size: f32, scale: f32) -> TextStyle {
     TextStyle::new(size * scale).color(MUTED)
 }
 
-/// `1234567` → `"1,234,567"`.
-pub fn thousands(n: u32) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 /// Seconds → `m:ss`.
 pub fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u32;
@@ -281,10 +268,6 @@ mod tests {
 
     #[test]
     fn formatting() {
-        assert_eq!(thousands(0), "0");
-        assert_eq!(thousands(999), "999");
-        assert_eq!(thousands(1000), "1,000");
-        assert_eq!(thousands(1234567), "1,234,567");
         assert_eq!(clock(125.9), "2:05");
     }
 

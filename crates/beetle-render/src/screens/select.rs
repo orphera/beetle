@@ -15,7 +15,7 @@ use crate::screens::play::{cover_uv, SizedTexture};
 use crate::skin::{ColorRgba, FIELD_HEIGHT_720, FIELD_TOP_720, JUDGE_LINE_720, MAX_LANE_COVER};
 use crate::strings;
 use crate::text::{Align, TextEngine, TextStyle};
-use crate::theme::{self, caption, thousands};
+use crate::theme::{self, caption};
 use crate::ui::Ui;
 use crate::view::Viewport;
 use crate::words::{WordAtlas, WordRegions};
@@ -1693,7 +1693,7 @@ fn folder_row(
     let count_text = if count == 0 {
         String::new()
     } else {
-        strings::fill(strings::FOLDER_SONGS(), &[&thousands(count as u32)])
+        strings::fill(strings::FOLDER_SONGS(), &[&(count as u32).to_string()])
     };
     let count_w = t.measure(c, &count_text, &caption(12.0, s));
     let chip_w = chip.map_or(0.0, |(text, _)| chart_chip_width(c, t, text, s) + 12.0 * s);
@@ -1886,7 +1886,7 @@ fn folder_panel(
     if count > 0 {
         t.draw(
             c,
-            &strings::fill(strings::FOLDER_SONGS(), &[&thousands(count as u32)]),
+            &strings::fill(strings::FOLDER_SONGS(), &[&(count as u32).to_string()]),
             inner.x,
             inner.y + 80.0 * s,
             &TextStyle::new(16.0 * s).bold().color(theme::CYAN),
@@ -2082,7 +2082,7 @@ fn lamp_breakdown(
         );
         t.draw_in(
             c,
-            &thousands(n as u32),
+            &(n as u32).to_string(),
             Rect::new(area.x, y, area.w, 18.0 * s),
             Align::Right,
             &TextStyle::new(13.0 * s).bold().color(if n == 0 {
@@ -2964,19 +2964,25 @@ fn footer(
     let courses_only =
         !f.rows.is_empty() && f.rows.iter().all(|r| matches!(r, SelectRow::Course(_)));
     if folders_only {
-        let text = strings::fill(strings::FOLDER_COUNT(), &[&thousands(f.rows.len() as u32)]);
+        let text = strings::fill(
+            strings::FOLDER_COUNT(),
+            &[&(f.rows.len() as u32).to_string()],
+        );
         x += t.draw(c, &text, x, base, &count_st);
     } else if !courses_only {
         // Both numbers count charts ("곡" = chart, as in "N곡 찾음"): a group row
         // stands for its charts, and the total is the whole library.
         let shown: usize = f.rows.iter().map(row_charts).sum();
-        x += t.draw(c, &thousands(shown as u32), x, base, &count_st);
-        let total = strings::fill(strings::SONGS_TOTAL(), &[&thousands(f.songs.len() as u32)]);
+        x += t.draw(c, &(shown as u32).to_string(), x, base, &count_st);
+        let total = strings::fill(
+            strings::SONGS_TOTAL(),
+            &[&(f.songs.len() as u32).to_string()],
+        );
         x += t.draw(c, &total, x, base, &caption(12.0, s));
     }
     // While a search or a filter is on, the charts it found follow the count.
     if let Some(n) = f.result_count {
-        let text = strings::fill(strings::RESULT_COUNT(), &[&thousands(n as u32)]);
+        let text = strings::fill(strings::RESULT_COUNT(), &[&(n as u32).to_string()]);
         let st = TextStyle::new(13.0 * s).bold().color(theme::CYAN);
         t.draw(c, &text, x + 16.0 * s, base, &st);
     }
