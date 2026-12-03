@@ -174,7 +174,7 @@ pub fn base_sounds(
     package_file: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<Vec<(String, Vec<u8>)>, crate::error::PackageManagerError> {
     use crate::collection::LocationKind;
-    use crate::key_sets::{files_at, PlaceAt};
+    use crate::key_sets::{files_at, read_files, PlaceAt};
 
     let Some(base) = Base::of(bms_package::PackageReader::open_file(bmsp)?.manifest()) else {
         return Ok(Vec::new());
@@ -223,10 +223,6 @@ pub fn base_sounds(
                 "the key sounds {source} plays with"
             ))
         })?;
-    let mut from_package = match &from {
-        PlaceAt::Package { bmsp, .. } => Some(bms_package::PackageReader::open_file(bmsp)?),
-        PlaceAt::Folder(_) => None,
-    };
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (dir, names) in &dirs {
         let names: Vec<String> = names.iter().cloned().collect();
@@ -235,25 +231,19 @@ pub fn base_sounds(
             dir: dir.clone(),
         };
         let missing = files_at(&own, &names).missing(&names);
-        for path in files_at(&from, &missing).paths() {
-            let (rel, bytes) = match (&from, &mut from_package) {
-                (PlaceAt::Folder(root), _) => {
-                    let rel = Path::new(&path)
-                        .strip_prefix(root)
-                        .map_or(path.clone(), |p| p.to_string_lossy().replace('\\', "/"));
-                    (rel, fs::read(&path)?)
-                }
-                (PlaceAt::Package { dir: from_dir, .. }, Some(pkg)) => {
-                    let rel = match from_dir.as_str() {
-                        "" => path.clone(),
-                        d => path
-                            .strip_prefix(&format!("{d}/"))
-                            .unwrap_or(&path)
-                            .to_string(),
-                    };
-                    (rel, pkg.read_entry(&path)?)
-                }
-                _ => continue,
+        // A Turbo package's key sounds come out of its atlas as files.
+        for (path, bytes) in read_files(&from, &files_at(&from, &missing)) {
+            let rel = match &from {
+                PlaceAt::Folder(root) => Path::new(&path)
+                    .strip_prefix(root)
+                    .map_or(path.clone(), |p| p.to_string_lossy().replace('\\', "/")),
+                PlaceAt::Package { dir: from_dir, .. } => match from_dir.as_str() {
+                    "" => path.clone(),
+                    d => path
+                        .strip_prefix(&format!("{d}/"))
+                        .unwrap_or(&path)
+                        .to_string(),
+                },
             };
             let entry = if dir.is_empty() {
                 rel

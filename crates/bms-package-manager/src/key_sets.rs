@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use beetle_core::audio_info::{self, AudioInfo};
 use beetle_core::key_sounds::{folder_sound_candidates, SOUND_EXTENSIONS};
 use beetle_core::ChartId;
+use bms_package::{SoundAtlasCodec, SoundAtlasMeta};
 
 /// Where a place's files are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +34,12 @@ pub enum PlaceAt {
 struct FileAt {
     size: u64,
     ext: String,
-    /// Folder: the file's path. Package: the entry path.
+    /// Folder: the file's path. Package: the entry path, or for a slice of
+    /// a Turbo package's sound atlas the atlas entry.
     path: String,
+    /// The atlas slice (key in `SoundAtlasMeta::slices`) when the sound is
+    /// no file of its own. Such a sound cannot be taken out alone.
+    slice: Option<String>,
 }
 
 /// A place's files for some declared names, by lowercased name.
@@ -87,6 +92,7 @@ impl Files {
             .0
             .iter()
             .filter(|(name, file)| other.0.get(*name).is_some_and(|o| o.size == file.size))
+            .filter(|(_, file)| file.slice.is_none())
             .map(|(_, file)| file.path.clone())
             .collect();
         out.sort();
@@ -144,6 +150,7 @@ pub fn files_at(at: &PlaceAt, names: &[String]) -> Files {
                         size,
                         ext: extension(&c),
                         path: path.to_string_lossy().into_owned(),
+                        slice: None,
                     })
                 });
                 if let Some(hit) = hit {
@@ -163,20 +170,203 @@ pub fn files_at(at: &PlaceAt, names: &[String]) -> Files {
             for name in names {
                 // The lookup also tries picture extensions (it finds BGA
                 // images too): a picture of the same stem is no key sound.
-                let Some(path) = pkg
+                let path = pkg
                     .find_entry_path(dir, name)
-                    .filter(|p| SOUND_EXTENSIONS.contains(&extension(p).as_str()))
-                else {
-                    continue;
+                    .filter(|p| SOUND_EXTENSIONS.contains(&extension(p).as_str()));
+                let hit = match path {
+                    Some(path) => sizes.get(path.as_str()).map(|&size| FileAt {
+                        size,
+                        ext: extension(&path),
+                        path,
+                        slice: None,
+                    }),
+                    // A Turbo package's key sounds are atlas slices.
+                    None => pkg
+                        .manifest()
+                        .sound_atlas
+                        .as_ref()
+                        .and_then(|atlas| atlas_file(atlas, dir, name)),
                 };
-                if let Some(&size) = sizes.get(path.as_str()) {
-                    let ext = extension(&path);
-                    out.insert(name.to_lowercase(), FileAt { size, ext, path });
+                if let Some(hit) = hit {
+                    out.insert(name.to_lowercase(), hit);
                 }
             }
         }
     }
     Files(out)
+}
+
+/// The slice of `atlas` the loader plays for `name` declared in `dir`: its
+/// original file name in `dir`, or the same name anywhere in `dir` with the
+/// other of wav and ogg (as `beetle_audio::atlas` finds slices).
+fn atlas_file(atlas: &SoundAtlasMeta, dir: &str, name: &str) -> Option<FileAt> {
+    let name = name.replace('\\', "/").to_lowercase();
+    let dir = dir.trim_matches('/').to_lowercase();
+    let in_dir = |orig: &str| match orig.rsplit_once('/') {
+        Some((d, _)) => d == dir,
+        None => dir.is_empty(),
+    };
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let swap = |p: &str| {
+        let (stem, ext) = p.rsplit_once('.')?;
+        match ext {
+            "wav" => Some(format!("{stem}.ogg")),
+            "ogg" => Some(format!("{stem}.wav")),
+            _ => None,
+        }
+    };
+    let full = if dir.is_empty() {
+        name.clone()
+    } else {
+        format!("{dir}/{name}")
+    };
+    let want_base = base(&name);
+    let wanted = [Some(full.clone()), swap(&full)];
+    let wanted_base = [Some(want_base.clone()), swap(&want_base)];
+    let origs: Vec<(&String, String)> = atlas
+        .slices
+        .iter()
+        .filter_map(|(k, s)| {
+            Some((
+                k,
+                s.original_filename
+                    .as_deref()?
+                    .replace('\\', "/")
+                    .to_lowercase(),
+            ))
+        })
+        .collect();
+    let (key, orig) = wanted
+        .iter()
+        .flatten()
+        .find_map(|w| origs.iter().find(|(_, o)| o == w))
+        .or_else(|| {
+            wanted_base
+                .iter()
+                .flatten()
+                .find_map(|w| origs.iter().find(|(_, o)| in_dir(o) && base(o) == *w))
+        })?;
+    let slice = &atlas.slices[*key];
+    let bytes_per_frame = |bytes: u64| bytes * u64::from(atlas.channels);
+    let size = match atlas.codec {
+        SoundAtlasCodec::Pcm16 => slice.frame_count * bytes_per_frame(2),
+        SoundAtlasCodec::PcmF32 => slice.frame_count * bytes_per_frame(4),
+        _ => slice.byte_len(),
+    };
+    Some(FileAt {
+        size,
+        ext: extension(orig),
+        path: atlas.file.clone(),
+        slice: Some((*key).clone()),
+    })
+}
+
+/// The bytes of a found file. An atlas slice of PCM comes as a WAV file; a
+/// bundle's slice is the file it was.
+fn read_file(
+    pkg: Option<&mut bms_package::PackageReader>,
+    file: &FileAt,
+    atlas_data: &mut Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let Some(pkg) = pkg else {
+        return fs::read(&file.path).ok();
+    };
+    let Some(key) = &file.slice else {
+        return pkg.read_entry(&file.path).ok();
+    };
+    let atlas = pkg.manifest().sound_atlas.clone()?;
+    let slice = atlas.slices.get(key)?;
+    if atlas_data.is_none() {
+        *atlas_data = Some(pkg.read_entry(&atlas.file).ok()?);
+    }
+    let data = atlas_data.as_deref()?;
+    let (bits, format) = match atlas.codec {
+        SoundAtlasCodec::Pcm16 => (16u16, 1u16),
+        SoundAtlasCodec::PcmF32 => (32, 3),
+        _ => {
+            let start = usize::try_from(slice.byte_offset()).ok()?;
+            let end = usize::try_from(slice.end_frame()).ok()?;
+            return data.get(start..end).map(<[u8]>::to_vec);
+        }
+    };
+    let frame = u64::from(bits / 8) * u64::from(atlas.channels);
+    let start = usize::try_from(slice.start_frame * frame).ok()?;
+    let len = usize::try_from(slice.frame_count * frame).ok()?;
+    let pcm = data.get(start..start.checked_add(len)?)?;
+    Some(wav_file(
+        format,
+        atlas.channels.into(),
+        atlas.sample_rate,
+        bits,
+        pcm,
+    ))
+}
+
+/// A WAV file of interleaved samples (`format` 1 PCM, 3 float).
+fn wav_file(format: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
+    let block = channels * (bits / 8);
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend(b"RIFF");
+    out.extend((36 + data.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(format.to_le_bytes());
+    out.extend(channels.to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * u32::from(block)).to_le_bytes());
+    out.extend(block.to_le_bytes());
+    out.extend(bits.to_le_bytes());
+    out.extend(b"data");
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+/// The bytes of the files at a place, by the path the place would have them
+/// at (`files_at`'s path; an atlas slice's original file name in the package)
+/// for `chart_base`. Files that cannot be read are left out.
+pub fn read_files(at: &PlaceAt, files: &Files) -> Vec<(String, Vec<u8>)> {
+    let mut pkg = match at {
+        PlaceAt::Package { bmsp, .. } => match bms_package::PackageReader::open_file(bmsp) {
+            Ok(pkg) => Some(pkg),
+            Err(_) => return Vec::new(),
+        },
+        PlaceAt::Folder(_) => None,
+    };
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut atlas_data = None;
+    for file in files.0.values() {
+        let path = match (&file.slice, &pkg) {
+            (Some(key), Some(p)) => {
+                let original = p
+                    .manifest()
+                    .sound_atlas
+                    .as_ref()
+                    .and_then(|a| a.slices.get(key)?.original_filename.clone());
+                let Some(original) = original else { continue };
+                let original = original.replace('\\', "/");
+                // A PCM slice is written out as WAV.
+                match p.manifest().sound_atlas.as_ref().map(|a| a.codec) {
+                    Some(SoundAtlasCodec::Pcm16 | SoundAtlasCodec::PcmF32) => {
+                        match original.rsplit_once('.') {
+                            Some((stem, _)) => format!("{stem}.wav"),
+                            None => format!("{original}.wav"),
+                        }
+                    }
+                    _ => original,
+                }
+            }
+            _ => file.path.clone(),
+        };
+        if out.iter().any(|(p, _)| *p == path) {
+            continue;
+        }
+        if let Some(bytes) = read_file(pkg.as_mut(), file, &mut atlas_data) {
+            out.push((path, bytes));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// The headers of some files at a place, by name.
@@ -186,12 +376,13 @@ fn infos(at: &PlaceAt, files: &Files, names: &[&String]) -> HashMap<String, Audi
         PlaceAt::Package { bmsp, .. } => bms_package::PackageReader::open_file(bmsp).ok(),
         PlaceAt::Folder(_) => None,
     };
+    let mut atlas_data = None;
     for name in names {
         let Some(file) = files.0.get(*name) else {
             continue;
         };
         let head = match &mut pkg {
-            Some(pkg) => pkg.read_entry(&file.path).ok(),
+            Some(pkg) => read_file(Some(pkg), file, &mut atlas_data),
             None => fs::File::open(&file.path).ok().and_then(|f| {
                 let mut head = Vec::new();
                 f.take(audio_info::PROBE_BYTES as u64)
@@ -411,6 +602,7 @@ pub fn sharing(
                 .0
                 .iter()
                 .filter(|(name, f)| theirs.0.get(*name).is_some_and(|t| t.size == f.size))
+                .filter(|(_, f)| f.slice.is_none())
                 .map(|(_, f)| f)
                 .collect();
             if shared.is_empty() {
@@ -486,7 +678,8 @@ fn stripping_worse(
         let mut files: Vec<(&String, &FileAt)> = Vec::new();
         let mine = files_at(own, names);
         for (name, file) in &mine.0 {
-            if theirs.0.contains_key(name) {
+            // An atlas slice cannot go alone: the package keeps its atlas.
+            if theirs.0.contains_key(name) && file.slice.is_none() {
                 files.push((name, file));
             }
         }
@@ -883,6 +1076,73 @@ mod tests {
             fs::read_to_string(trash.join("a (2).ogg")).unwrap(),
             "again"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_turbo_packages_key_sounds_are_found_in_its_atlas() {
+        let root = std::env::temp_dir().join(format!("bpm-key-sets-turbo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let song = root.join("song");
+        fs::create_dir_all(&song).unwrap();
+        fs::write(
+            song.join("a.bms"),
+            "#TITLE Turbo
+#WAV01 kick.wav
+#WAV02 snare.ogg
+#00111:0102
+",
+        )
+        .unwrap();
+        let wav = |sample: i16| {
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: 44100,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            let mut writer = hound::WavWriter::new(&mut cursor, spec).unwrap();
+            for _ in 0..100 {
+                writer.write_sample(sample).unwrap();
+            }
+            writer.finalize().unwrap();
+            cursor.into_inner()
+        };
+        fs::write(song.join("kick.wav"), wav(1000)).unwrap();
+        // Declared as .ogg, found as .wav (the loader's wav/ogg swap).
+        fs::write(song.join("snare.wav"), wav(-1000)).unwrap();
+        let bytes =
+            crate::pack::pack_bms_folder_profile(&song, None, crate::pack::PackProfile::Turbo)
+                .unwrap();
+        let bmsp = root.join("turbo.bmsp");
+        fs::write(&bmsp, bytes).unwrap();
+        let pkg = bms_package::PackageReader::open_file(&bmsp).unwrap();
+        assert!(pkg.manifest().sound_atlas.is_some());
+        assert!(pkg.find_entry_path("", "kick.wav").is_none());
+        drop(pkg);
+
+        let at = PlaceAt::Package {
+            bmsp: bmsp.clone(),
+            dir: String::new(),
+        };
+        let names = vec![
+            "kick.wav".to_string(),
+            "snare.ogg".to_string(),
+            "none.wav".to_string(),
+        ];
+        let files = files_at(&at, &names);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files.missing(&names), ["none.wav"]);
+        assert!(files.0.values().all(|f| f.slice.is_some() && f.size > 0));
+        assert!(describe(&at, &files).starts_with("WAV"));
+        // A slice is no file to take out alone.
+        assert!(files.shared_with(&files).is_empty());
+        // It comes out as a file of its own.
+        let read = read_files(&at, &files);
+        let paths: Vec<&str> = read.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["kick.wav", "snare.wav"]);
+        assert!(read.iter().all(|(_, b)| audio_info::probe(b).is_some()));
         let _ = fs::remove_dir_all(&root);
     }
 }
