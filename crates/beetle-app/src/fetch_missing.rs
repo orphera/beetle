@@ -43,6 +43,7 @@ struct Job {
     phase: Phase,
     title: String,
     entry: TableEntry,
+    diff_first: bool,
 }
 
 /// The open question: what was found for an entry, and what the player may do.
@@ -50,6 +51,8 @@ pub struct Question {
     title: String,
     entry: TableEntry,
     links: Vec<FetchLink>,
+    /// The library seems to have the song, so the difference comes first.
+    diff_first: bool,
     pub row: usize,
 }
 
@@ -86,6 +89,14 @@ impl Question {
                 LinkKind::IrBody => strings::FETCH_FROM_BODY(),
             };
             lines.push((strings::fill(from, &[&short_url(&link.url)]), false));
+        }
+        if self.diff_first
+            && self
+                .links
+                .first()
+                .is_some_and(|l| l.kind == LinkKind::TableDiff)
+        {
+            lines.push((strings::FETCH_DIFF_FIRST().to_string(), false));
         }
         if !self.links.is_empty() {
             lines.push((strings::FETCH_AS_PACKAGE().to_string(), false));
@@ -153,6 +164,17 @@ impl Fetches {
     }
 }
 
+/// True when the library has a song (not a disc's) whose title, without its
+/// difficulty name, is `title`'s: a difference of it then needs no body.
+fn has_song(songs: &[beetle_core::SongMetadata], title: &str) -> bool {
+    use bms_package_manager::songs::title_base;
+    let want = title_base(title).to_lowercase();
+    !want.is_empty()
+        && songs.iter().any(|s| {
+            !s.file_path.starts_with("disc:") && title_base(&s.title).to_lowercase() == want
+        })
+}
+
 /// The 없음 row under the cursor: its table and entry.
 fn selected_missing(state: &AppState) -> Option<(usize, usize)> {
     match state.entries.get(state.selected_entry) {
@@ -174,10 +196,15 @@ pub fn activate(state: &mut AppState) -> bool {
     }
     let entry = state.tables.tables()[ti].entries[ei].clone();
     let title = entry.title.clone();
+    let diff_first = has_song(&state.songs, &entry.title);
     let (tx, rx) = channel();
     let lookup = entry.clone();
+    let sources = fetch::Sources {
+        diff_first,
+        ..fetch::Sources::default()
+    };
     std::thread::spawn(move || {
-        let links = fetch::find_links(&HttpClient::new(), &lookup, fetch::Sources::default());
+        let links = fetch::find_links(&HttpClient::new(), &lookup, sources);
         let _ = tx.send(Msg::Links(links));
     });
     state.fetches.job = Some(Job {
@@ -186,6 +213,7 @@ pub fn activate(state: &mut AppState) -> bool {
         phase: Phase::Finding,
         title,
         entry,
+        diff_first,
     });
     show_progress(state);
     true
@@ -215,6 +243,7 @@ pub fn poll(state: &mut AppState) {
                     title: job.title,
                     entry: job.entry,
                     links: links.fetch,
+                    diff_first: job.diff_first,
                     row: 0,
                 });
                 state.window.request_redraw();
@@ -339,6 +368,7 @@ fn start_fetch(state: &mut AppState, q: Question) {
         },
         title: q.title,
         entry: q.entry,
+        diff_first: false,
     });
     show_progress(state);
 }
@@ -464,6 +494,7 @@ mod tests {
             title: "T".into(),
             entry: TableEntry::default(),
             links: Vec::new(),
+            diff_first: false,
             row: 0,
         };
         assert_eq!(q.choices(), [Choice::Close]);

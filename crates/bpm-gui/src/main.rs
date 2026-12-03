@@ -1513,6 +1513,7 @@ fn table_ask_ir(state: &mut AppState) {
                 fetch::Sources {
                     ginger: true,
                     ir: true,
+                    diff_first: false,
                 },
             );
             *slot

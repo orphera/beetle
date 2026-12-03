@@ -1559,6 +1559,7 @@ fn run_table_command(args: &[String]) {
                 let sources = fetch::Sources {
                     ginger: !args.iter().any(|a| a == "--no-ginger"),
                     ir: args.iter().any(|a| a == "--ir"),
+                    diff_first: false,
                 };
                 fetch_entries(&client, &table, &numbers, sources, yes, into.as_deref());
             }

@@ -60,6 +60,10 @@ pub struct FetchLink {
 pub struct Sources {
     pub ginger: bool,
     pub ir: bool,
+    /// The table's difference link goes before Ginger Rush's whole song: for
+    /// a song the library seems to have, so only the difference is fetched.
+    /// Ginger Rush stays after it, for when the difference does not join.
+    pub diff_first: bool,
 }
 
 impl Default for Sources {
@@ -67,6 +71,7 @@ impl Default for Sources {
         Sources {
             ginger: true,
             ir: false,
+            diff_first: false,
         }
     }
 }
@@ -107,10 +112,18 @@ fn can_unpack(ext: Option<&str>) -> bool {
 }
 
 /// Asks the places in `sources` for `entry` (see the module docs). When Ginger
-/// Rush has the package, it is the only link to fetch: it is the whole song.
+/// Rush has the package, it is the only link to fetch: it is the whole song,
+/// unless `diff_first` puts the table's difference before it.
 /// Talks to the network; call it off the UI thread.
 pub fn find_links(client: &HttpClient, entry: &TableEntry, sources: Sources) -> Links {
     let mut links = Links::default();
+    let diff = table_fetch::is_direct_pack(&entry.url_diff).then(|| FetchLink {
+        kind: LinkKind::TableDiff,
+        url: entry.url_diff.clone(),
+    });
+    if sources.diff_first {
+        links.fetch.extend(diff.clone());
+    }
     if sources.ginger {
         if let Some(md5) = &entry.md5 {
             match client.redirect_target(&ginger_url(md5)) {
@@ -127,13 +140,10 @@ pub fn find_links(client: &HttpClient, entry: &TableEntry, sources: Sources) -> 
             }
         }
     }
-    if table_fetch::is_direct_pack(&entry.url_diff) {
-        links.fetch.push(FetchLink {
-            kind: LinkKind::TableDiff,
-            url: entry.url_diff.clone(),
-        });
-    } else {
-        links.browse(&entry.url_diff);
+    match diff {
+        Some(link) if !sources.diff_first => links.fetch.push(link),
+        Some(_) => {}
+        None => links.browse(&entry.url_diff),
     }
     if sources.ir {
         match entry.md5 {
@@ -361,9 +371,26 @@ mod tests {
             Sources {
                 ginger: false,
                 ir: false,
+                diff_first: false,
             },
         );
         assert!(links.fetch.is_empty());
         assert_eq!(links.browser, ["https://drive.test/folder"]);
+    }
+
+    #[test]
+    fn diff_first_puts_the_difference_before_the_rest() {
+        // No MD5, so Ginger Rush is not asked and there is no network.
+        let entry = TableEntry {
+            url_diff: "https://stellabms.xyz/upload/1.zip".into(),
+            ..TableEntry::default()
+        };
+        let sources = Sources {
+            diff_first: true,
+            ..Sources::default()
+        };
+        let links = find_links(&HttpClient::new(), &entry, sources);
+        assert_eq!(links.fetch.len(), 1);
+        assert_eq!(links.fetch[0].kind, LinkKind::TableDiff);
     }
 }

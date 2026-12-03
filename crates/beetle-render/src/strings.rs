@@ -613,6 +613,10 @@ table! {
         ko "곡 파일 (본체): {}",
         en "Song files (body): {}",
         ja "曲ファイル (本体): {}";
+    pub FETCH_DIFF_FIRST =
+        ko "같은 제목의 곡이 있어서 차분부터 받아요",
+        en "You have a song with this title, so the difference comes first",
+        ja "同じ曲名の曲があるので、差分から入手します";
     pub FETCH_AS_PACKAGE =
         ko "패키지로 설치해요. 이미 있는 곡의 차분은 그 곡의 키음으로 플레이해요",
         en "Installed as a package. A difference of a song you have plays with its key sounds",
