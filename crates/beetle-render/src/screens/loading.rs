@@ -14,7 +14,7 @@ use crate::screens::play::{cover_uv, SizedTexture};
 use crate::skin::ColorRgba;
 use crate::strings;
 use crate::text::{Align, TextEngine, TextStyle};
-use crate::theme::{self, caption, thousands};
+use crate::theme::{self, caption};
 use crate::ui::Ui;
 use crate::view::Viewport;
 use beetle_core::SongMetadata;
@@ -213,7 +213,7 @@ pub fn draw_loading(ui: &mut Ui, f: &LoadingFrame) {
 
     // Chart stats, aligned to the jacket's bottom
     let bpm = song.bpm_label();
-    let notes = thousands(f.notes as u32);
+    let notes = (f.notes as u32).to_string();
     for (i, (k, v)) in [
         (strings::BPM(), bpm.as_str()),
         (strings::NOTES(), notes.as_str()),

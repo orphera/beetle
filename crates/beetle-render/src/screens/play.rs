@@ -17,7 +17,7 @@ use crate::skin::{
 };
 use crate::strings;
 use crate::text::{Align, Fx, TextEngine, TextStyle};
-use crate::theme::{self, caption, thousands};
+use crate::theme::{self, caption};
 use crate::ui::Ui;
 use crate::view::{lane_index, HitBurst, JudgeMark, Viewport, JUDGE_TIMELINE_SECONDS, LANE_COUNT};
 use crate::words::WordRegions;
@@ -1205,7 +1205,7 @@ fn combo_and_judge(
             }
             _ => 1.0,
         };
-        let txt = thousands(f.score.current_combo);
+        let txt = f.score.current_combo.to_string();
         let st = TextStyle::new(52.0 * s).bold().color(theme::TEXT);
         let w = t.measure(c, &txt, &st) * pulse;
         let fx = Fx {
@@ -1532,7 +1532,7 @@ fn score_block(c: &mut Canvas, t: &mut TextEngine, sk: &Skin, f: &PlayFrame, r: 
     }
 
     // The score itself, with the maximum beside it.
-    let ex = thousands(score.ex_score);
+    let ex = score.ex_score.to_string();
     let ex_w = t.draw(
         c,
         &ex,
@@ -1540,7 +1540,7 @@ fn score_block(c: &mut Canvas, t: &mut TextEngine, sk: &Skin, f: &PlayFrame, r: 
         r.y + 58.0 * s,
         &TextStyle::new(46.0 * s).bold().color(theme::TEXT),
     );
-    let max = format!("/ {}", thousands(score.max_ex_score()));
+    let max = format!("/ {}", score.max_ex_score());
     t.draw(
         c,
         &max,
@@ -1644,7 +1644,7 @@ fn score_block(c: &mut Canvas, t: &mut TextEngine, sk: &Skin, f: &PlayFrame, r: 
         );
         t.draw_in(
             c,
-            &thousands(*n),
+            &n.to_string(),
             Rect::new(pill.x, pill.y, pill.w - 8.0 * s, pill_h),
             Align::Right,
             &TextStyle::new(13.0 * s).bold().color(theme::TEXT),

@@ -2578,7 +2578,7 @@ fn detail_panel(
     let value_st = TextStyle::new(22.0 * s).bold().color(theme::TEXT);
     let gap = 18.0 * s;
     let bpm = song.bpm_label();
-    let notes = thousands(song.notes_for(f.ln_option) as u32);
+    let notes = (song.notes_for(f.ln_option) as u32).to_string();
     let mode = theme::mode_label(song.play_mode);
     let mode_col = t
         .measure(c, mode, &value_st)
@@ -2882,12 +2882,12 @@ fn personal_best(
     // EX score / max, rank
     let ex_w = t.draw(
         c,
-        &thousands(b.ex_score),
+        &b.ex_score.to_string(),
         area.x,
         y + 80.0 * s,
         &TextStyle::new(40.0 * s).bold().color(theme::TEXT),
     );
-    let max = format!("/ {}", thousands(song.notes_for(ln_option) as u32 * 2));
+    let max = format!("/ {}", song.notes_for(ln_option) as u32 * 2);
     t.draw(
         c,
         &max,
@@ -2920,13 +2920,9 @@ fn personal_best(
         (strings::ACCURACY(), format!("{:.2}%", b.accuracy_rate())),
         (
             strings::MAX_COMBO(),
-            format!(
-                "{} / {}",
-                thousands(b.max_combo),
-                thousands(song.notes_for(ln_option) as u32)
-            ),
+            format!("{} / {}", b.max_combo, song.notes_for(ln_option) as u32),
         ),
-        (strings::MIN_BP(), thousands(b.min_bp)),
+        (strings::MIN_BP(), b.min_bp.to_string()),
     ];
     let col_w = area.w / 3.0;
     for (i, (k, v)) in stats.iter().enumerate() {

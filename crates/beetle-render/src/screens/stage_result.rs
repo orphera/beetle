@@ -17,7 +17,7 @@ use crate::screens::play::{cover_uv, SizedTexture};
 use crate::skin::ColorRgba;
 use crate::strings;
 use crate::text::{Align, Fx, TextEngine, TextStyle};
-use crate::theme::{self, caption, thousands};
+use crate::theme::{self, caption};
 use crate::ui::Ui;
 use crate::view::Viewport;
 use beetle_core::{
@@ -684,12 +684,12 @@ fn score_panel_draw(
     let shown = (score.ex_score as f32 * reveal).round() as u32;
     let ex_w = t.draw(
         c,
-        &thousands(shown),
+        &shown.to_string(),
         inner.x,
         y + 72.0 * s,
         &TextStyle::new(56.0 * s).bold().color(theme::TEXT),
     );
-    let max = format!("/ {}", thousands(score.max_ex_score()));
+    let max = format!("/ {}", score.max_ex_score());
     t.draw(
         c,
         &max,
@@ -704,9 +704,9 @@ fn score_panel_draw(
         Some(best) => {
             let diff = score.ex_score as i64 - best.ex_score as i64;
             let (txt, col) = match diff {
-                d if d > 0 => (format!("+{}", thousands(d as u32)), theme::GREEN),
+                d if d > 0 => (format!("+{}", d as u32), theme::GREEN),
                 0 => ("±0".to_string(), theme::MUTED),
-                d => (format!("-{}", thousands((-d) as u32)), theme::RED),
+                d => (format!("-{}", (-d) as u32), theme::RED),
             };
             t.draw_in(
                 c,
@@ -715,7 +715,7 @@ fn score_panel_draw(
                 Align::Right,
                 &TextStyle::new(22.0 * s).bold().color(col),
             );
-            let cap = strings::fill(strings::BEST_EX(), &[&thousands(best.ex_score)]);
+            let cap = strings::fill(strings::BEST_EX(), &[&best.ex_score.to_string()]);
             t.draw_in(
                 c,
                 &cap,
@@ -759,10 +759,10 @@ fn score_panel_draw(
         ),
         (
             strings::MAX_COMBO(),
-            thousands(score.max_combo),
-            Some(format!("/ {}", thousands(score.total_notes))),
+            score.max_combo.to_string(),
+            Some(format!("/ {}", score.total_notes)),
         ),
-        (strings::MISS_COUNT(), thousands(breaks), None),
+        (strings::MISS_COUNT(), breaks.to_string(), None),
     ];
     let col_w = inner.w / 3.0;
     for (i, (k, v, suffix)) in stats.iter().enumerate() {
@@ -864,7 +864,7 @@ fn score_panel_draw(
         let shown = (*n as f32 * reveal).round() as u32;
         t.draw_in(
             c,
-            &thousands(shown),
+            &shown.to_string(),
             Rect::new(inner.right() - 72.0 * s + dx, ry, 72.0 * s, row_h),
             Align::Right,
             &TextStyle::new(16.0 * s).bold().color(theme::TEXT),
@@ -910,7 +910,7 @@ fn timing_panel(
     );
     t.draw(
         c,
-        &thousands(score.fast_count),
+        &score.fast_count.to_string(),
         half.x,
         half.y + 46.0 * s,
         &TextStyle::new(28.0 * s).bold().color(theme::TEXT),
@@ -925,7 +925,7 @@ fn timing_panel(
     );
     t.draw_in(
         c,
-        &thousands(score.slow_count),
+        &score.slow_count.to_string(),
         Rect::new(rhalf.x, rhalf.y + 22.0 * s, rhalf.w, 30.0 * s),
         Align::Right,
         &TextStyle::new(28.0 * s).bold().color(theme::TEXT),
