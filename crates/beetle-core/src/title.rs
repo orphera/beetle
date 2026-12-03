@@ -10,7 +10,9 @@
 const SEPARATORS: &[char] = &['-', '_', '/', ':', '~', '(', '[', '{'];
 
 /// The title the charts of one folder show. Titles are compared with their
-/// whitespace collapsed. With one distinct title, or when the titles share
+/// whitespace collapsed. The shared part is the longest one at least three in
+/// four of the titles start with, so one chart of another name in the song
+/// (`ADDelayTiON` among `ADDiCTiON`s) does not cut the name short. With one distinct title, or when the titles share
 /// nothing usable, the most common title (the first on a tie) is shown as it is.
 /// An empty result means no title at all.
 pub fn shared_title(titles: &[&str]) -> String {
@@ -20,23 +22,24 @@ pub fn shared_title(titles: &[&str]) -> String {
         .filter(|t| !t.is_empty())
         .collect();
     let fallback = most_common(&collapsed);
-    let [first, rest @ ..] = collapsed.as_slice() else {
+    let [_, rest @ ..] = collapsed.as_slice() else {
         return fallback;
     };
     if rest.is_empty() {
         return fallback;
     }
 
-    let first: Vec<char> = first.chars().collect();
-    let mut len = first.len();
-    for other in rest {
-        let same = other
-            .chars()
-            .zip(&first)
-            .take_while(|(a, b)| a == *b)
-            .count();
-        len = len.min(same);
-    }
+    // Sorted, the titles sharing a prefix lie together: the longest prefix
+    // `need` titles share is the longest one of `need` neighbours' ends.
+    let mut sorted: Vec<&str> = collapsed.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    let need = (sorted.len() * 3).div_ceil(4).max(2);
+    let common = |a: &str, b: &str| a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let (at, mut len) = (0..=sorted.len() - need)
+        .map(|i| (i, common(sorted[i], sorted[i + need - 1])))
+        .max_by_key(|&(i, l)| (l, std::cmp::Reverse(i)))
+        .expect("at least two titles");
+    let first: Vec<char> = sorted[at].chars().collect();
     // A cut inside a word (`Abc` and `Abd` share `Ab`) gives no name: back off to
     // the last separator before it.
     if len < first.len() && first[len].is_alphanumeric() {
@@ -170,6 +173,20 @@ mod tests {
             "Act Beloved"
         );
         assert_eq!(shared_title(&["Song [SP]", "Song [DP]"]), "Song");
+    }
+
+    #[test]
+    fn one_chart_of_another_name_does_not_cut_the_name_short() {
+        assert_eq!(
+            shared_title(&[
+                "A D D i c T i O N 4 5 0 0 0 0 0 (H)",
+                "A D D i c T i O N 4 5 0 0 0 0 0 (A)",
+                "A D D i c T i O N 4 5 0 0 0 0 0[INFERNO]",
+                "A D D i c T i O N 4 5 0 0 0 0 0 [ D P H ]",
+                "A D D e l a Y T i O N 4 5 0 0 0 0 0",
+            ]),
+            "A D D i c T i O N 4 5 0 0 0 0 0"
+        );
     }
 
     #[test]
