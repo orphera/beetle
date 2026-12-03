@@ -1034,6 +1034,110 @@ pub fn force_rescan_songs<P: AsRef<Path>>(dir: P) -> ScannedLibrary {
     library
 }
 
+/// Adds the charts of one new folder inside a scanned folder (a pack just
+/// fetched, N3a) to the cached library without walking the rest of it, and
+/// writes both caches. `None` when that cannot be done (no source cache, or
+/// `dir` is in no scanned folder): a full rescan is needed then.
+pub fn add_folder_songs<P: AsRef<Path>>(songs_dir: P, dir: &Path) -> Option<ScannedLibrary> {
+    let songs_dir = songs_dir.as_ref();
+    let previous = load_source_cache()?;
+    // Disc songs are not in the source cache; the list cache has them.
+    let listed = fs::read(SONGS_CACHE_FILE)
+        .or_else(|_| fs::read(songs_dir.join(SONGS_CACHE_FILE)))
+        .map(|bytes| deserialize_song_cache(&bytes).0)
+        .unwrap_or_default();
+    let folders = current_folders(songs_dir);
+    let packages = installed::packages_root();
+    let (library, source_cache) =
+        add_folder_incremental(&folders, Some(&packages), previous, listed, dir)?;
+    write_source_cache(&source_cache);
+    if !library.songs.is_empty() {
+        let cache_data = serialize_song_cache(&library.songs, &library.groups, &library.places);
+        let _ = beetle_core::write_atomic(SONGS_CACHE_FILE, &cache_data);
+        if songs_dir.is_dir() {
+            let _ = beetle_core::write_atomic(songs_dir.join(SONGS_CACHE_FILE), &cache_data);
+        }
+    }
+    Some(library)
+}
+
+/// [`add_folder_songs`] without the files: `previous` is the source cache,
+/// `listed` the cached song list (for its disc songs).
+fn add_folder_incremental(
+    folders: &[String],
+    packages_root: Option<&Path>,
+    previous: SourceCache,
+    listed: Vec<SongMetadata>,
+    dir: &Path,
+) -> Option<(ScannedLibrary, SourceCache)> {
+    let dir = fs::canonicalize(dir).ok()?;
+    let (folder, root_canonical) = folders
+        .iter()
+        .filter(|f| !bms_package_manager::is_source_entry(f))
+        .filter_map(|f| Some((f, fs::canonicalize(f).ok()?)))
+        .find(|(_, root)| dir.starts_with(root))?;
+    let root = Path::new(folder);
+    let start = root.join(dir.strip_prefix(&root_canonical).ok()?);
+    let mut files = Vec::new();
+    let mut unused = std::collections::hash_map::DefaultHasher::new();
+    collect_folder_files(&start, root, &mut files, &mut unused);
+    let paths: Vec<String> = files.iter().map(|f| relative_path(root, f)).collect();
+    let fresh: HashSet<&String> = paths.iter().collect();
+
+    // Everything cached keeps its copy (its missing count is known, so the
+    // copy check skips it); a file of the new folder is read again.
+    let mut copies: Vec<Copy> = previous
+        .copies
+        .into_iter()
+        .filter(|c| !(c.kind == Kind::Folder && &c.source == folder && fresh.contains(&c.path)))
+        .map(CachedCopy::into_copy)
+        .collect();
+    let jobs: Vec<(&String, PathBuf)> = files.iter().map(|f| (folder, f.clone())).collect();
+    for (path, chart) in paths.iter().zip(read_charts_parallel(&jobs)) {
+        if let Some((meta, sounds)) = chart {
+            copies.push(Copy {
+                kind: Kind::Folder,
+                source: folder.clone(),
+                path: path.clone(),
+                meta,
+                sounds,
+                missing: None,
+            });
+        }
+    }
+    copies.extend(
+        listed
+            .into_iter()
+            .filter(|s| s.file_path.starts_with("disc:"))
+            .map(|meta| Copy {
+                kind: Kind::Disc,
+                source: String::new(),
+                path: meta.file_path.clone(),
+                meta,
+                sounds: Vec::new(),
+                missing: None,
+            }),
+    );
+    let scanned = finish_scan(
+        copies,
+        BTreeMap::new(),
+        Some(&HashSet::new()),
+        packages_root,
+    );
+    // The folder's fingerprint is left as it was: the next full rescan sees it
+    // changed and checks that folder's copies again, as it would have.
+    let source_cache = SourceCache {
+        folder_fingerprints: previous.folder_fingerprints,
+        copies: scanned.cached,
+    };
+    let library = ScannedLibrary {
+        songs: scanned.songs,
+        groups: scanned.groups,
+        places: scanned.places,
+    };
+    Some((library, source_cache))
+}
+
 fn collect_folder_files(
     dir: &Path,
     root: &Path,
@@ -1325,6 +1429,45 @@ mod tests {
         let songs = scan_sources(&folders, None);
         assert_eq!(songs.len(), 1);
         assert_eq!(Path::new(&songs[0].file_path), two.join("a.bme"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adding_one_folder_matches_a_full_scan() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("beetle-add-folder-{nonce}"));
+        let old = dir.join("old");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("a.bms"), CHART).unwrap();
+        let folders = vec![dir.to_string_lossy().into_owned()];
+        let (_, cache) = scan_sources_incremental(&folders, None, None);
+
+        let new = dir.join("table").join("12");
+        fs::create_dir_all(&new).unwrap();
+        fs::write(
+            new.join("b.bms"),
+            b"#TITLE New
+#WAV01 k.wav
+#00111:01
+",
+        )
+        .unwrap();
+        fs::write(new.join("k.wav"), b"sound").unwrap();
+        let (added, cache) =
+            add_folder_incremental(&folders, None, cache, Vec::new(), &new).unwrap();
+        let (full, _) = scan_sources_incremental(&folders, None, None);
+        assert_eq!(added.songs, full.songs);
+        assert_eq!(added.groups, full.groups);
+        assert_eq!(cache.copies.len(), 2);
+        assert!(cache.copies.iter().all(|c| c.missing == Some(0)));
+        // A folder outside the library cannot be added this way.
+        assert!(
+            add_folder_incremental(&folders, None, cache, Vec::new(), &std::env::temp_dir())
+                .is_none()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

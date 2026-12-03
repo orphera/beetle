@@ -785,6 +785,19 @@ impl AppState {
         self.window.request_redraw();
     }
 
+    /// Reads one new folder (a pack just fetched) into the library on a
+    /// worker, without the Boot screen or walking the other folders (N3a).
+    /// Falls back to a full read when the caches cannot take it.
+    pub fn start_add_folder(&mut self, dir: std::path::PathBuf) {
+        if self.library_receiver.is_some() {
+            return self.start_rescan();
+        }
+        self.library_job = LibraryJob::Rescan;
+        self.library_started_at = Instant::now();
+        self.library_receiver = Some(spawn_add_folder(dir));
+        self.window.request_redraw();
+    }
+
     /// The player's long note setting: it decides which rule's records the song
     /// list shows and which rule a play is judged under.
     pub fn ln_option(&self) -> LnOption {
@@ -1267,6 +1280,27 @@ pub fn spawn_library_rescan(change: Option<LibraryChange>) -> Receiver<LibraryLo
             score_store: None,
             uninstalled,
             change_failed,
+        });
+    });
+    rx
+}
+
+/// [`spawn_library_rescan`] for one new folder: only it is read, the rest of
+/// the library comes from the caches.
+fn spawn_add_folder(dir: std::path::PathBuf) -> Receiver<LibraryLoad> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let library =
+            crate::scanner::add_folder_songs(DEFAULT_SONGS_DIR, &dir).unwrap_or_else(rescan_songs);
+        let tables = crate::tables::build_index(&library.songs);
+        let _ = tx.send(LibraryLoad {
+            songs: library.songs,
+            groups: library.groups,
+            places: library.places,
+            tables,
+            score_store: None,
+            uninstalled: Vec::new(),
+            change_failed: false,
         });
     });
     rx

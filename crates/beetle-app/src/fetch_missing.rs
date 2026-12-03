@@ -357,7 +357,7 @@ fn finish(state: &mut AppState, job: Job, result: Result<FetchReport, String>) {
                 kind: ToastKind::Success,
                 focus: focus_paths(&job.pack_dir),
             });
-            state.start_rescan();
+            state.start_add_folder(job.pack_dir.clone());
         }
         _ if cancelled => {
             transition::show_toast(state, ToastKind::Info, strings::FETCH_CANCELLED());
