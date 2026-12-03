@@ -101,6 +101,25 @@ pub fn keep_pack(
     scratch: &Path,
     pack_dir: &Path,
 ) -> Result<KeptPack, String> {
+    let Some((unpacked, matching)) = unpack_matching(archive_path, entry, scratch)? else {
+        return Ok(KeptPack::default());
+    };
+    let mut kept = KeptPack {
+        matching,
+        ..KeptPack::default()
+    };
+    copy_new_files(&unpacked, pack_dir, &mut kept)?;
+    Ok(kept)
+}
+
+/// Unpacks the archive at `archive_path` into `scratch/unpacked`, and gives
+/// that folder with the number of its charts that have the entry's hash.
+/// `None` when none has it.
+pub fn unpack_matching(
+    archive_path: &Path,
+    entry: &TableEntry,
+    scratch: &Path,
+) -> Result<Option<(PathBuf, usize)>, String> {
     if archive_path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
@@ -124,15 +143,7 @@ pub fn keep_pack(
             matching += 1;
         }
     }
-    if matching == 0 {
-        return Ok(KeptPack::default());
-    }
-    let mut kept = KeptPack {
-        matching,
-        ..KeptPack::default()
-    };
-    copy_new_files(&unpacked, pack_dir, &mut kept)?;
-    Ok(kept)
+    Ok((matching > 0).then_some((unpacked, matching)))
 }
 
 /// Fails when the entries of the 7z at `path` declare more than `limit` bytes

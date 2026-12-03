@@ -1034,11 +1034,12 @@ pub fn force_rescan_songs<P: AsRef<Path>>(dir: P) -> ScannedLibrary {
     library
 }
 
-/// Adds the charts of one new folder inside a scanned folder (a pack just
-/// fetched, N3a) to the cached library without walking the rest of it, and
-/// writes both caches. `None` when that cannot be done (no source cache, or
+/// Reads what just came in (a fetched pack, N3a) into the cached library
+/// without walking the folders: packages installed or removed since the cache
+/// was written, and `dir` when given (a new folder inside a scanned folder).
+/// Writes both caches. `None` when that cannot be done (no source cache, or
 /// `dir` is in no scanned folder): a full rescan is needed then.
-pub fn add_folder_songs<P: AsRef<Path>>(songs_dir: P, dir: &Path) -> Option<ScannedLibrary> {
+pub fn add_new_songs<P: AsRef<Path>>(songs_dir: P, dir: Option<&Path>) -> Option<ScannedLibrary> {
     let songs_dir = songs_dir.as_ref();
     let previous = load_source_cache()?;
     // Disc songs are not in the source cache; the list cache has them.
@@ -1049,7 +1050,7 @@ pub fn add_folder_songs<P: AsRef<Path>>(songs_dir: P, dir: &Path) -> Option<Scan
     let folders = current_folders(songs_dir);
     let packages = installed::packages_root();
     let (library, source_cache) =
-        add_folder_incremental(&folders, Some(&packages), previous, listed, dir)?;
+        add_incremental(&folders, Some(&packages), previous, listed, dir)?;
     write_source_cache(&source_cache);
     if !library.songs.is_empty() {
         let cache_data = serialize_song_cache(&library.songs, &library.groups, &library.places);
@@ -1061,49 +1062,84 @@ pub fn add_folder_songs<P: AsRef<Path>>(songs_dir: P, dir: &Path) -> Option<Scan
     Some(library)
 }
 
-/// [`add_folder_songs`] without the files: `previous` is the source cache,
+/// [`add_new_songs`] without the cache files: `previous` is the source cache,
 /// `listed` the cached song list (for its disc songs).
-fn add_folder_incremental(
+fn add_incremental(
     folders: &[String],
     packages_root: Option<&Path>,
     previous: SourceCache,
     listed: Vec<SongMetadata>,
-    dir: &Path,
+    dir: Option<&Path>,
 ) -> Option<(ScannedLibrary, SourceCache)> {
-    let dir = fs::canonicalize(dir).ok()?;
-    let (folder, root_canonical) = folders
+    let mut folder_files: Option<(&String, Vec<PathBuf>, Vec<String>)> = None;
+    if let Some(dir) = dir {
+        let dir = fs::canonicalize(dir).ok()?;
+        let (folder, root_canonical) = folders
+            .iter()
+            .filter(|f| !bms_package_manager::is_source_entry(f))
+            .filter_map(|f| Some((f, fs::canonicalize(f).ok()?)))
+            .find(|(_, root)| dir.starts_with(root))?;
+        let root = Path::new(folder);
+        let start = root.join(dir.strip_prefix(&root_canonical).ok()?);
+        let mut files = Vec::new();
+        let mut unused = std::collections::hash_map::DefaultHasher::new();
+        collect_folder_files(&start, root, &mut files, &mut unused);
+        let paths = files.iter().map(|f| relative_path(root, f)).collect();
+        folder_files = Some((folder, files, paths));
+    }
+    let fresh: HashSet<(&String, &String)> = folder_files
         .iter()
-        .filter(|f| !bms_package_manager::is_source_entry(f))
-        .filter_map(|f| Some((f, fs::canonicalize(f).ok()?)))
-        .find(|(_, root)| dir.starts_with(root))?;
-    let root = Path::new(folder);
-    let start = root.join(dir.strip_prefix(&root_canonical).ok()?);
-    let mut files = Vec::new();
-    let mut unused = std::collections::hash_map::DefaultHasher::new();
-    collect_folder_files(&start, root, &mut files, &mut unused);
-    let paths: Vec<String> = files.iter().map(|f| relative_path(root, f)).collect();
-    let fresh: HashSet<&String> = paths.iter().collect();
+        .flat_map(|(folder, _, paths)| paths.iter().map(move |p| (*folder, p)))
+        .collect();
+    let states = packages_root
+        .map(|root| installed::read_active_states(root).unwrap_or_default())
+        .unwrap_or_default();
+    let active: HashSet<String> = states
+        .iter()
+        .map(|s| format!("{}@{}", s.id, s.state_hash))
+        .collect();
 
     // Everything cached keeps its copy (its missing count is known, so the
-    // copy check skips it); a file of the new folder is read again.
-    let mut copies: Vec<Copy> = previous
-        .copies
-        .into_iter()
-        .filter(|c| !(c.kind == Kind::Folder && &c.source == folder && fresh.contains(&c.path)))
-        .map(CachedCopy::into_copy)
-        .collect();
-    let jobs: Vec<(&String, PathBuf)> = files.iter().map(|f| (folder, f.clone())).collect();
-    for (path, chart) in paths.iter().zip(read_charts_parallel(&jobs)) {
-        if let Some((meta, sounds)) = chart {
-            copies.push(Copy {
-                kind: Kind::Folder,
-                source: folder.clone(),
-                path: path.clone(),
-                meta,
-                sounds,
-                missing: None,
-            });
+    // copy check skips it), except a file of the new folder, which is read
+    // again, and a package no longer active.
+    let mut cached_packages = HashSet::new();
+    let mut copies: Vec<Copy> = Vec::new();
+    for c in previous.copies {
+        let keep = match c.kind {
+            Kind::Folder => !fresh.contains(&(&c.source, &c.path)),
+            Kind::Package => active.contains(&c.source),
+            Kind::Disc => false,
+        };
+        if keep {
+            if c.kind == Kind::Package {
+                cached_packages.insert(c.source.clone());
+            }
+            copies.push(c.into_copy());
         }
+    }
+    if let Some((folder, files, paths)) = &folder_files {
+        let jobs: Vec<(&String, PathBuf)> = files.iter().map(|f| (*folder, f.clone())).collect();
+        for (path, chart) in paths.iter().zip(read_charts_parallel(&jobs)) {
+            if let Some((meta, sounds)) = chart {
+                copies.push(Copy {
+                    kind: Kind::Folder,
+                    source: (*folder).clone(),
+                    path: path.clone(),
+                    meta,
+                    sounds,
+                    missing: None,
+                });
+            }
+        }
+    }
+    let new_states: Vec<_> = states
+        .into_iter()
+        .filter(|s| !cached_packages.contains(&format!("{}@{}", s.id, s.state_hash)))
+        .collect();
+    let mut readers = BTreeMap::new();
+    for (source, reader, found) in read_packages_parallel(&new_states).into_iter().flatten() {
+        copies.extend(found);
+        readers.insert(source, reader);
     }
     copies.extend(
         listed
@@ -1118,13 +1154,8 @@ fn add_folder_incremental(
                 missing: None,
             }),
     );
-    let scanned = finish_scan(
-        copies,
-        BTreeMap::new(),
-        Some(&HashSet::new()),
-        packages_root,
-    );
-    // The folder's fingerprint is left as it was: the next full rescan sees it
+    let scanned = finish_scan(copies, readers, Some(&HashSet::new()), packages_root);
+    // A folder's fingerprint is left as it was: the next full rescan sees it
     // changed and checks that folder's copies again, as it would have.
     let source_cache = SourceCache {
         folder_fingerprints: previous.folder_fingerprints,
@@ -1457,17 +1488,21 @@ mod tests {
         .unwrap();
         fs::write(new.join("k.wav"), b"sound").unwrap();
         let (added, cache) =
-            add_folder_incremental(&folders, None, cache, Vec::new(), &new).unwrap();
+            add_incremental(&folders, None, cache, Vec::new(), Some(&new)).unwrap();
         let (full, _) = scan_sources_incremental(&folders, None, None);
         assert_eq!(added.songs, full.songs);
         assert_eq!(added.groups, full.groups);
         assert_eq!(cache.copies.len(), 2);
         assert!(cache.copies.iter().all(|c| c.missing == Some(0)));
         // A folder outside the library cannot be added this way.
-        assert!(
-            add_folder_incremental(&folders, None, cache, Vec::new(), &std::env::temp_dir())
-                .is_none()
-        );
+        assert!(add_incremental(
+            &folders,
+            None,
+            cache,
+            Vec::new(),
+            Some(&std::env::temp_dir())
+        )
+        .is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

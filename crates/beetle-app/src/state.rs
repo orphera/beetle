@@ -785,16 +785,17 @@ impl AppState {
         self.window.request_redraw();
     }
 
-    /// Reads one new folder (a pack just fetched) into the library on a
-    /// worker, without the Boot screen or walking the other folders (N3a).
+    /// Reads what just came in (new packages, and the folder `dir` when
+    /// given) into the library on a worker, without the Boot screen or
+    /// walking the song folders (N3a).
     /// Falls back to a full read when the caches cannot take it.
-    pub fn start_add_folder(&mut self, dir: std::path::PathBuf) {
+    pub fn start_add_new(&mut self, dir: Option<std::path::PathBuf>) {
         if self.library_receiver.is_some() {
             return self.start_rescan();
         }
         self.library_job = LibraryJob::Rescan;
         self.library_started_at = Instant::now();
-        self.library_receiver = Some(spawn_add_folder(dir));
+        self.library_receiver = Some(spawn_add_new(dir));
         self.window.request_redraw();
     }
 
@@ -1287,11 +1288,11 @@ pub fn spawn_library_rescan(change: Option<LibraryChange>) -> Receiver<LibraryLo
 
 /// [`spawn_library_rescan`] for one new folder: only it is read, the rest of
 /// the library comes from the caches.
-fn spawn_add_folder(dir: std::path::PathBuf) -> Receiver<LibraryLoad> {
+fn spawn_add_new(dir: Option<std::path::PathBuf>) -> Receiver<LibraryLoad> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let library =
-            crate::scanner::add_folder_songs(DEFAULT_SONGS_DIR, &dir).unwrap_or_else(rescan_songs);
+        let library = crate::scanner::add_new_songs(DEFAULT_SONGS_DIR, dir.as_deref())
+            .unwrap_or_else(rescan_songs);
         let tables = crate::tables::build_index(&library.songs);
         let _ = tx.send(LibraryLoad {
             songs: library.songs,

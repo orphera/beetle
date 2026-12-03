@@ -389,7 +389,7 @@ fn spawn(path: PathBuf, known: Vec<KnownPlace>) -> Running {
 
 /// Where the songs in `report` load from, in the form the scanner writes
 /// `file_path`: `<package.bmsp>::<entry>` and `<library folder>/...`.
-fn focus_paths(root: &Path, report: &AddReport) -> Vec<String> {
+pub(crate) fn focus_paths(root: &Path, report: &AddReport) -> Vec<String> {
     let ids: Vec<&str> = report.installed.iter().map(|s| s.id.as_str()).collect();
     let mut paths: Vec<String> = bms_package::installed::read_active_states(root)
         .unwrap_or_default()

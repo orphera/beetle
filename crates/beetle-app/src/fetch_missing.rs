@@ -7,29 +7,29 @@
 //! question lists every link and where the pack will go, and offers 받기, the
 //! body page, or cancel. Nothing is downloaded before the player says 받기.
 //! The download runs on a worker (INV-5) with a progress toast that cancels
-//! on a click; the pack is kept only when one of its charts has the entry's
-//! hash (`fetch_link`). Then the library is read again and the cursor goes to
-//! the new song.
+//! on a click; the pack is installed only when one of its charts has the
+//! entry's hash (`fetch_and_install`): as packages, a difference of a song
+//! the library has as a chart-only package playing with that song's key
+//! sounds. Then the new packages are read in (N3a) and the cursor goes to the
+//! new song.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use beetle_core::TableEntry;
 use beetle_render::{strings, ToastKind};
-use bms_package_manager::fetch::{self, FetchLink, FetchReport, LinkKind, Links};
-use bms_package_manager::{DownloadProgressCallback, HttpClient, TableStore};
+use bms_package_manager::fetch::{self, FetchLink, InstallReport, LinkKind, Links};
+use bms_package_manager::{DownloadProgressCallback, HttpClient, PackageManager};
 
 use crate::folders::ListEntry;
-use crate::scanner::DEFAULT_SONGS_DIR;
 use crate::state::{AppScreen, AppState};
 use crate::transition::{self, ToastLife};
 
 enum Msg {
     Links(Links),
     Progress(u64, Option<u64>),
-    Done(Result<FetchReport, String>),
+    Done(Result<InstallReport, String>),
 }
 
 enum Phase {
@@ -43,14 +43,12 @@ struct Job {
     phase: Phase,
     title: String,
     entry: TableEntry,
-    pack_dir: PathBuf,
 }
 
 /// The open question: what was found for an entry, and what the player may do.
 pub struct Question {
     title: String,
     entry: TableEntry,
-    pack_dir: PathBuf,
     links: Vec<FetchLink>,
     pub row: usize,
 }
@@ -90,13 +88,7 @@ impl Question {
             lines.push((strings::fill(from, &[&short_url(&link.url)]), false));
         }
         if !self.links.is_empty() {
-            lines.push((
-                strings::fill(
-                    strings::FETCH_INTO(),
-                    &[&self.pack_dir.to_string_lossy().replace('\\', "/")],
-                ),
-                false,
-            ));
+            lines.push((strings::FETCH_AS_PACKAGE().to_string(), false));
         }
         let buttons = self
             .choices()
@@ -180,11 +172,7 @@ pub fn activate(state: &mut AppState) -> bool {
         transition::show_toast(state, ToastKind::Info, strings::FETCH_BUSY());
         return true;
     }
-    let table = &state.tables.tables()[ti];
-    let entry = table.entries[ei].clone();
-    let pack_dir = Path::new(DEFAULT_SONGS_DIR)
-        .join(TableStore::slug(&table.name))
-        .join((ei + 1).to_string());
+    let entry = state.tables.tables()[ti].entries[ei].clone();
     let title = entry.title.clone();
     let (tx, rx) = channel();
     let lookup = entry.clone();
@@ -198,7 +186,6 @@ pub fn activate(state: &mut AppState) -> bool {
         phase: Phase::Finding,
         title,
         entry,
-        pack_dir,
     });
     show_progress(state);
     true
@@ -227,7 +214,6 @@ pub fn poll(state: &mut AppState) {
                 state.fetches.question = Some(Question {
                     title: job.title,
                     entry: job.entry,
-                    pack_dir: job.pack_dir,
                     links: links.fetch,
                     row: 0,
                 });
@@ -301,13 +287,23 @@ impl DownloadProgressCallback for Progress {
     }
 }
 
-/// Downloads the question's links, in order, until a pack has the chart.
+/// Downloads the question's links, in order, until a pack has the chart,
+/// and installs that one.
 fn start_fetch(state: &mut AppState, q: Question) {
     let (tx, rx) = channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
-    let (entry, pack_dir, links) = (q.entry.clone(), q.pack_dir.clone(), q.links);
+    let (entry, links) = (q.entry.clone(), q.links);
+    let known = crate::sound_sets::known(&state.songs, &state.song_places);
     std::thread::spawn(move || {
+        let root = bms_package::installed::packages_root();
+        let mut mgr = match PackageManager::new(&root) {
+            Ok(mgr) => mgr,
+            Err(e) => {
+                let _ = tx.send(Msg::Done(Err(e.to_string())));
+                return;
+            }
+        };
         let client = HttpClient::new();
         let scratch = std::env::temp_dir().join(format!("beetle-fetch-{}", std::process::id()));
         let mut last = Err(String::new());
@@ -317,9 +313,18 @@ fn start_fetch(state: &mut AppState, q: Question) {
                 cancel: flag.clone(),
                 last: 0,
             };
-            last = fetch::fetch_link(&client, &entry, link, &scratch, &pack_dir, progress);
+            last = fetch::fetch_and_install(
+                &client,
+                &entry,
+                link,
+                &scratch,
+                &mut mgr,
+                &known,
+                Some(&flag),
+                progress,
+            );
             let _ = std::fs::remove_dir_all(&scratch);
-            if flag.load(Ordering::Relaxed) || last.as_ref().is_ok_and(|r| r.kept.matching > 0) {
+            if flag.load(Ordering::Relaxed) || last.as_ref().is_ok_and(|r| r.matching > 0) {
                 break;
             }
         }
@@ -334,17 +339,16 @@ fn start_fetch(state: &mut AppState, q: Question) {
         },
         title: q.title,
         entry: q.entry,
-        pack_dir: q.pack_dir,
     });
     show_progress(state);
 }
 
 /// What a finished download comes to: the new song read in and selected, or
 /// a toast saying why not.
-fn finish(state: &mut AppState, job: Job, result: Result<FetchReport, String>) {
+fn finish(state: &mut AppState, job: Job, result: Result<InstallReport, String>) {
     let cancelled = job.cancel.load(Ordering::Relaxed);
     match result {
-        Ok(report) if report.kept.matching > 0 => {
+        Ok(report) if report.matching > 0 && !report.added.installed.is_empty() => {
             let text = match report.missing_key_sounds.filter(|n| *n > 0) {
                 Some(n) => strings::fill(
                     strings::FETCH_DONE_NEEDS_BODY(),
@@ -352,35 +356,32 @@ fn finish(state: &mut AppState, job: Job, result: Result<FetchReport, String>) {
                 ),
                 None => strings::fill(strings::FETCH_DONE(), &[&job.title]),
             };
+            let root = bms_package::installed::packages_root();
             state.installs.summary = Some(crate::install::Summary {
                 text,
                 kind: ToastKind::Success,
-                focus: focus_paths(&job.pack_dir),
+                focus: crate::install::focus_paths(&root, &report.added),
             });
-            state.start_add_folder(job.pack_dir.clone());
+            state.start_add_new(None);
         }
         _ if cancelled => {
             transition::show_toast(state, ToastKind::Info, strings::FETCH_CANCELLED());
         }
-        Ok(_) => {
+        Ok(report) if report.matching == 0 => {
             transition::show_toast(state, ToastKind::Error, strings::FETCH_NO_MATCH());
+        }
+        Ok(report) => {
+            eprintln!(
+                "[fetch] {}: nothing installed: {:?}",
+                job.title, report.added.skipped
+            );
+            transition::show_toast(state, ToastKind::Error, strings::FETCH_FAILED());
         }
         Err(e) => {
             eprintln!("[fetch] {}: {e}", job.title);
             transition::show_toast(state, ToastKind::Error, strings::FETCH_FAILED());
         }
     }
-}
-
-/// The load paths the new song starts with, as the scanner writes them.
-fn focus_paths(pack_dir: &Path) -> Vec<String> {
-    let Ok(full) = std::fs::canonicalize(pack_dir) else {
-        return Vec::new();
-    };
-    let full = full.to_string_lossy();
-    let full = full.strip_prefix(r"\\?\").unwrap_or(&full).to_string();
-    let slashed = full.replace('\\', "/");
-    vec![format!("{full}\\"), format!("{slashed}/")]
 }
 
 /// A click on the toast while a job runs: cancels it. `false` when none runs.
@@ -462,7 +463,6 @@ mod tests {
         let mut q = Question {
             title: "T".into(),
             entry: TableEntry::default(),
-            pack_dir: "songs/t/1".into(),
             links: Vec::new(),
             row: 0,
         };

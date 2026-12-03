@@ -220,6 +220,83 @@ pub fn fetch_link<C: DownloadProgressCallback>(
     })
 }
 
+/// What `fetch_and_install` did.
+#[derive(Debug)]
+pub struct InstallReport {
+    pub link: FetchLink,
+    /// Charts in the pack with the entry's hash; 0 means nothing was installed.
+    pub matching: usize,
+    /// What the install did (empty when nothing matched).
+    pub added: crate::add::AddReport,
+    /// Key sounds the entry's chart names that neither the pack nor a known
+    /// song it joined has: the pack is a difference without its body.
+    pub missing_key_sounds: Option<u32>,
+}
+
+/// [`fetch_link`] that installs the pack as packages instead of keeping a
+/// folder: song folders are packed as a dropped archive is (`add`), and a
+/// difference of a song in `known` goes in as a chart-only package that plays
+/// with that song's key sounds (`<id>.charts`, B20). Still only when one of
+/// its charts has the entry's hash.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_and_install<C: DownloadProgressCallback>(
+    client: &HttpClient,
+    entry: &TableEntry,
+    link: &FetchLink,
+    scratch: &Path,
+    mgr: &mut crate::PackageManager,
+    known: &[crate::same_song::KnownPlace],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: C,
+) -> Result<InstallReport, String> {
+    use crate::add::{add_path_judged, AddOptions, Added, Answer, FolderMode, Judge};
+    let ext = table_fetch::pack_extension(&link.url).unwrap_or(match link.kind {
+        LinkKind::Ginger => "7z",
+        _ => "zip",
+    });
+    let _ = fs::remove_dir_all(scratch);
+    fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
+    let archive = scratch.join(format!("pack.{ext}"));
+    client.download_to_file(&link.url, &archive, MAX_DOWNLOAD_BYTES, progress)?;
+    let mut report = InstallReport {
+        link: link.clone(),
+        matching: 0,
+        added: Default::default(),
+        missing_key_sounds: None,
+    };
+    let Some((unpacked, matching)) =
+        table_fetch::unpack_matching(&archive, entry, &scratch.join("work"))?
+    else {
+        return Ok(report);
+    };
+    report.matching = matching;
+    let missing = crate::table_ops::find_matching_chart(entry, &unpacked)
+        .and_then(|chart| table_fetch::missing_key_sounds(&chart));
+    // The user asked for this chart: a song already there with another key
+    // sound set gets it as one more set rather than a question.
+    let mut add = |_: &str, _: &crate::same_song::Verdict| Answer::Add;
+    let options = AddOptions {
+        folders: FolderMode::Import,
+        profile: crate::PackProfile::Turbo,
+    };
+    let judge = Judge {
+        known,
+        ask: &mut add,
+    };
+    report.added = match add_path_judged(mgr, &unpacked, &options, judge, cancel, |_| {}) {
+        Ok(added) => added,
+        Err(crate::add::AddError::Cancelled(_)) => return Err("cancelled".to_string()),
+        Err(e) => return Err(format!("cannot install: {e:?}")),
+    };
+    let joined = report
+        .added
+        .installed
+        .iter()
+        .any(|s| s.how == Added::ChartsOnly);
+    report.missing_key_sounds = missing.filter(|_| !joined);
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

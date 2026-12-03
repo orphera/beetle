@@ -605,10 +605,10 @@ table! {
         ko "곡 파일 (본체): {}",
         en "Song files (body): {}",
         ja "曲ファイル (本体): {}";
-    pub FETCH_INTO =
-        ko "저장 위치: {}",
-        en "Saved in: {}",
-        ja "保存先: {}";
+    pub FETCH_AS_PACKAGE =
+        ko "패키지로 설치해요. 이미 있는 곡의 차분은 그 곡의 키음으로 플레이해요",
+        en "Installed as a package. A difference of a song you have plays with its key sounds",
+        ja "パッケージとしてインストールします。持っている曲の差分はその曲のキー音で遊べます";
     pub FETCH_GO =
         ko "받기",
         en "Get",
