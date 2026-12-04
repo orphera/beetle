@@ -148,6 +148,7 @@ dependencies = [
  "bms-package",
  "fontdue",
  "jpeg-decoder",
+ "miniz_oxide",
  "mpeg-video",
  "png",
 ]

@@ -21,10 +21,28 @@ use crate::skin::ColorRgba;
 use fontdue::{Font, FontSettings};
 use std::collections::HashMap;
 
+/// The embedded fonts, deflated by `build.rs` (about 0.66 MB smaller in each
+/// executable) and inflated once on first use.
+static KR_DEFLATED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kr.ttf.deflate"));
+static JP_DEFLATED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/jp.ttf.deflate"));
+
+fn inflate(cell: &'static std::sync::OnceLock<Vec<u8>>, data: &[u8]) -> &'static [u8] {
+    cell.get_or_init(|| {
+        miniz_oxide::inflate::decompress_to_vec(data).expect("embedded font inflates")
+    })
+}
+
 /// Embedded Noto Sans KR subset (Latin + Hangul); shared with `bpm-gui`.
-pub const KR_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSansKR-Common-Subset.ttf");
+pub fn kr_bytes() -> &'static [u8] {
+    static CELL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    inflate(&CELL, KR_DEFLATED)
+}
+
 /// Embedded Noto Sans JP subset (kana + joyo kanji); shared with `bpm-gui`.
-pub const JP_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSansJP-Subset.ttf");
+pub fn jp_bytes() -> &'static [u8] {
+    static CELL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    inflate(&CELL, JP_DEFLATED)
+}
 
 /// Sizes are rasterized at whole pixels: crisp stems, bounded cache.
 const MIN_PX: f32 = 6.0;
@@ -206,8 +224,8 @@ impl TextEngine {
     pub fn new() -> Self {
         let settings = FontSettings::default();
         Self {
-            kr: Font::from_bytes(KR_BYTES, settings).expect("embedded KR font"),
-            jp: Font::from_bytes(JP_BYTES, settings).expect("embedded JP font"),
+            kr: Font::from_bytes(kr_bytes(), settings).expect("embedded KR font"),
+            jp: Font::from_bytes(jp_bytes(), settings).expect("embedded JP font"),
             #[cfg(target_os = "windows")]
             gdi: gdi::GdiRasterizer::new(),
             glyphs: HashMap::with_capacity(512),

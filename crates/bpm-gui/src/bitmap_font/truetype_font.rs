@@ -28,8 +28,7 @@ use tiny_skia::PixmapMut;
 /// Synthetic bold stroke growth, as a fraction of the em size (as in beetle-render).
 const BOLD_STRENGTH: f32 = 0.04;
 // Shared with the new text engine so the font data is embedded only once.
-const JAPANESE_BYTES: &[u8] = beetle_render::text::JP_BYTES;
-const KOREAN_BYTES: &[u8] = beetle_render::text::KR_BYTES;
+use beetle_render::text::{jp_bytes, kr_bytes};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum FontTag {
@@ -72,8 +71,8 @@ impl GlyphCache {
     fn new() -> Option<Self> {
         let settings = FontSettings::default();
         Some(Self {
-            japanese: Font::from_bytes(JAPANESE_BYTES, settings).ok()?,
-            korean: Font::from_bytes(KOREAN_BYTES, settings).ok()?,
+            japanese: Font::from_bytes(jp_bytes(), settings).ok()?,
+            korean: Font::from_bytes(kr_bytes(), settings).ok()?,
             cache: HashMap::new(),
         })
     }

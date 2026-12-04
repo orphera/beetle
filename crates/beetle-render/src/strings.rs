@@ -6,7 +6,7 @@
 //! Strings with values are templates with `{}` placeholders filled by [`fill`]
 //! (or by the small `fn`s below), so every character a user can see lives in
 //! this file and the coverage test below can check it against the embedded
-//! Korean font (`text::KR_BYTES`). A missing syllable would fall back to GDI.
+//! Korean font (`text::kr_bytes`). A missing syllable would fall back to GDI.
 
 // Accessors are named like the Korean-era constants (`WORDMARK()`), so the
 // call sites read the same as before.
@@ -2571,15 +2571,15 @@ table! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{JP_BYTES, KR_BYTES};
+    use crate::text::{jp_bytes, kr_bytes};
     use fontdue::{Font, FontSettings};
 
     /// Every Korean character must be in the embedded KR font, or it would be
     /// drawn by the GDI fallback and look different.
     #[test]
     fn every_korean_character_is_in_the_embedded_kr_font() {
-        let font = Font::from_bytes(KR_BYTES, FontSettings::default()).expect("KR font");
-        let jp = Font::from_bytes(JP_BYTES, FontSettings::default()).expect("JP font");
+        let font = Font::from_bytes(kr_bytes(), FontSettings::default()).expect("KR font");
+        let jp = Font::from_bytes(jp_bytes(), FontSettings::default()).expect("JP font");
         let mut missing = Vec::new();
         for (name, texts) in ALL {
             for c in texts[Lang::Ko as usize].chars() {
@@ -2609,8 +2609,8 @@ mod tests {
     /// every language), which the JP font covers.
     #[test]
     fn english_is_ascii_except_the_language_names() {
-        let kr = Font::from_bytes(KR_BYTES, FontSettings::default()).expect("KR font");
-        let jp = Font::from_bytes(JP_BYTES, FontSettings::default()).expect("JP font");
+        let kr = Font::from_bytes(kr_bytes(), FontSettings::default()).expect("KR font");
+        let jp = Font::from_bytes(jp_bytes(), FontSettings::default()).expect("JP font");
         for (name, texts) in ALL {
             let en = texts[Lang::En as usize];
             if en.is_ascii() {
@@ -2634,8 +2634,8 @@ mod tests {
     /// first and then KR for the same characters.
     #[test]
     fn every_japanese_character_is_in_an_embedded_font() {
-        let kr = Font::from_bytes(KR_BYTES, FontSettings::default()).expect("KR font");
-        let jp = Font::from_bytes(JP_BYTES, FontSettings::default()).expect("JP font");
+        let kr = Font::from_bytes(kr_bytes(), FontSettings::default()).expect("KR font");
+        let jp = Font::from_bytes(jp_bytes(), FontSettings::default()).expect("JP font");
         let mut missing = Vec::new();
         for (name, texts) in ALL {
             for c in texts[Lang::Ja as usize].chars() {
