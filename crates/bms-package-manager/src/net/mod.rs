@@ -2,6 +2,7 @@ pub mod cache;
 pub mod http;
 pub mod installer;
 pub mod updater;
+mod winhttp;
 
 pub use cache::RegistryCacheManager;
 pub use http::{

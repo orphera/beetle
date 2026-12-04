@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bms_package::Sha256Hasher;
 
+use super::winhttp;
 use crate::registry::remote::RemoteRegistryIndex;
 
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -39,9 +40,10 @@ impl DownloadProgressCallback for NoopProgressCallback {
     fn on_progress(&mut self, _downloaded_bytes: u64, _total_bytes: Option<u64>) {}
 }
 
-/// Lightweight blocking HTTP client built on `ureq`.
+/// Lightweight blocking HTTP client built on Windows' WinHTTP.
 pub struct HttpClient {
-    agent: ureq::Agent,
+    connect_timeout: Duration,
+    read_timeout: Duration,
     user_agent: String,
 }
 
@@ -52,6 +54,19 @@ impl Default for HttpClient {
 }
 
 impl HttpClient {
+    /// A `GET` of `url` with the extra `headers`, following redirects.
+    fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<winhttp::Response, String> {
+        winhttp::request(
+            "GET",
+            url,
+            &self.user_agent,
+            headers,
+            self.connect_timeout,
+            self.read_timeout,
+            true,
+        )
+    }
+
     /// Creates a new HTTP client with default timeouts and user agent.
     pub fn new() -> Self {
         Self::with_timeouts(DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)
@@ -59,26 +74,16 @@ impl HttpClient {
 
     /// Creates a new HTTP client with custom timeouts.
     pub fn with_timeouts(connect_timeout: Duration, read_timeout: Duration) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(connect_timeout)
-            .timeout_read(read_timeout)
-            .build();
-
         Self {
-            agent,
+            connect_timeout,
+            read_timeout,
             user_agent: DEFAULT_USER_AGENT.to_string(),
         }
     }
 
     /// Fetches and parses a remote registry index (`index.json`).
     pub fn fetch_index(&self, url: &str) -> Result<RemoteRegistryIndex, String> {
-        let response = self
-            .agent
-            .get(url)
-            .set("User-Agent", &self.user_agent)
-            .set("Accept", "application/json")
-            .call()
-            .map_err(|e| format!("HTTP request to '{url}' failed: {e}"))?;
+        let mut response = self.get(url, &[("Accept", "application/json")])?;
 
         let status = response.status();
         if status != 200 {
@@ -87,8 +92,9 @@ impl HttpClient {
             ));
         }
 
-        let body = response
-            .into_string()
+        let mut body = String::new();
+        response
+            .read_to_string(&mut body)
             .map_err(|e| format!("Failed to read HTTP response body from '{url}': {e}"))?;
 
         RemoteRegistryIndex::from_json_str(&body)
@@ -97,12 +103,7 @@ impl HttpClient {
     /// Fetches a small document (a web page or JSON), refusing anything
     /// larger than `max_bytes` whether the server announces the size or not.
     pub fn get_bytes(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        let response = self
-            .agent
-            .get(url)
-            .set("User-Agent", &self.user_agent)
-            .call()
-            .map_err(|e| format!("HTTP request to '{url}' failed: {e}"))?;
+        let response = self.get(url, &[])?;
 
         let status = response.status();
         if status != 200 {
@@ -110,6 +111,7 @@ impl HttpClient {
         }
         if let Some(len) = response
             .header("Content-Length")
+            .as_deref()
             .and_then(|h| h.parse::<u64>().ok())
         {
             if len > max_bytes {
@@ -121,7 +123,6 @@ impl HttpClient {
 
         let mut body = Vec::new();
         response
-            .into_reader()
             .take(max_bytes + 1)
             .read_to_end(&mut body)
             .map_err(|e| format!("Failed to read the response from '{url}': {e}"))?;
@@ -137,19 +138,26 @@ impl HttpClient {
     /// a redirect, `url` itself when it answers, `None` when it is not found
     /// (404). Asks with `HEAD`, so nothing is downloaded.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(DEFAULT_CONNECT_TIMEOUT)
-            .timeout_read(DEFAULT_READ_TIMEOUT)
-            .redirects(0)
-            .build();
-        match agent.head(url).set("User-Agent", &self.user_agent).call() {
-            Ok(response) if (300..400).contains(&response.status()) => response
+        let response = winhttp::request(
+            "HEAD",
+            url,
+            &self.user_agent,
+            &[],
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_READ_TIMEOUT,
+            false,
+        )?;
+        match response.status() {
+            300..=399 => response
                 .header("Location")
-                .map(|to| Some(to.to_string()))
+                .map(Some)
                 .ok_or_else(|| format!("'{url}' redirects without a Location")),
-            Ok(_) => Ok(Some(url.to_string())),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(format!("HTTP request to '{url}' failed: {e}")),
+            404 => Ok(None),
+            400.. => Err(format!(
+                "HTTP request to '{url}' returned status {}",
+                response.status()
+            )),
+            _ => Ok(Some(url.to_string())),
         }
     }
 
@@ -163,12 +171,7 @@ impl HttpClient {
         max_bytes: u64,
         mut callback: C,
     ) -> Result<u64, String> {
-        let response = self
-            .agent
-            .get(url)
-            .set("User-Agent", &self.user_agent)
-            .call()
-            .map_err(|e| format!("HTTP request to '{url}' failed: {e}"))?;
+        let response = self.get(url, &[])?;
         if response.status() != 200 {
             return Err(format!(
                 "HTTP request to '{url}' returned status {}",
@@ -177,6 +180,7 @@ impl HttpClient {
         }
         let total = response
             .header("Content-Length")
+            .as_deref()
             .and_then(|h| h.parse::<u64>().ok());
         if total.is_some_and(|len| len > max_bytes) {
             return Err(format!(
@@ -184,7 +188,7 @@ impl HttpClient {
                 total.unwrap_or(0)
             ));
         }
-        let mut reader = response.into_reader();
+        let mut reader = response;
         let mut file = File::create(target)
             .map_err(|e| format!("cannot create '{}': {e}", target.display()))?;
         let mut buffer = vec![0u8; DEFAULT_STREAM_CHUNK_SIZE];
@@ -237,12 +241,7 @@ impl HttpClient {
             })?;
         }
 
-        let response = self
-            .agent
-            .get(url)
-            .set("User-Agent", &self.user_agent)
-            .call()
-            .map_err(|e| format!("HTTP download request to '{url}' failed: {e}"))?;
+        let response = self.get(url, &[])?;
 
         let status = response.status();
         if status != 200 {
@@ -253,6 +252,7 @@ impl HttpClient {
 
         let total_bytes: Option<u64> = response
             .header("Content-Length")
+            .as_deref()
             .and_then(|h| h.parse::<u64>().ok());
 
         // Check against hard safety caps if Content-Length is provided
@@ -265,7 +265,7 @@ impl HttpClient {
             }
         }
 
-        let mut reader = response.into_reader();
+        let mut reader = response;
         let mut file = File::create(target)
             .map_err(|e| format!("Failed to create download file '{}': {e}", target.display()))?;
 
