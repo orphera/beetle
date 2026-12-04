@@ -215,7 +215,7 @@ fn song_select_click(state: &mut AppState, id: HitId) {
                 0 => OptionId::Green,
                 1 => OptionId::Modifier,
                 3 => OptionId::Gauge,
-                _ => OptionId::GfdmLanes,
+                _ => OptionId::ArrangeLanes,
             };
             play_ui(state, UiSound::Move);
             step(state, id, forward);

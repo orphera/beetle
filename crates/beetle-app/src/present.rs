@@ -569,14 +569,14 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
             strings::CHIP_ARRANGE(),
             &[&crate::options_table::value(
                 state,
-                crate::options_table::OptionId::GfdmLanes,
+                crate::options_table::OptionId::ArrangeLanes,
             )],
         ),
     );
     let preview = options_preview(state);
     let option_panel = state
         .show_option_modal
-        .then(|| option_lines(state, play_rows(state.gfdm_arrange.advanced)));
+        .then(|| option_lines(state, play_rows(state.arrange.advanced)));
 
     let stage_img = selected_id
         .and_then(|id| state.stage_image_cache.get(&id))
@@ -730,15 +730,15 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
         },
     );
     if let Some(lines) = &option_panel {
-        let d = &play_rows(state.gfdm_arrange.advanced)[state
+        let d = &play_rows(state.arrange.advanced)[state
             .modal_row
-            .min(play_rows(state.gfdm_arrange.advanced).len() - 1)];
+            .min(play_rows(state.arrange.advanced).len() - 1)];
         beetle_render::draw_options_modal(
             ui,
             &vp,
             lines,
             state.modal_row,
-            (d.label, options_table::help(&state.gfdm_arrange, d)),
+            (d.label, options_table::help(&state.arrange, d)),
             preview,
         );
     }
@@ -1122,18 +1122,18 @@ pub fn result(state: &mut AppState, size: PhysicalSize<u32>) {
     // TAB on the result opens the play options over it (the same panel as on
     // song select); ENTER there plays again with the options as changed.
     if state.show_option_modal {
-        let lines = option_lines(state, play_rows(state.gfdm_arrange.advanced));
+        let lines = option_lines(state, play_rows(state.arrange.advanced));
         let preview = options_preview(state);
         let row = state
             .modal_row
-            .min(play_rows(state.gfdm_arrange.advanced).len() - 1);
-        let d = &play_rows(state.gfdm_arrange.advanced)[row];
+            .min(play_rows(state.arrange.advanced).len() - 1);
+        let d = &play_rows(state.arrange.advanced)[row];
         beetle_render::draw_options_panel(
             state.gpu_ui.ui.current(),
             &state.view.ui,
             &lines,
             row,
-            (d.label, options_table::help(&state.gfdm_arrange, d)),
+            (d.label, options_table::help(&state.arrange, d)),
             preview,
             beetle_render::OptionsFooter::Retry,
         );

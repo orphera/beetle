@@ -234,7 +234,7 @@ pub struct AppState {
     /// Choosing an edition applies to the source's other songs too.
     pub edition_same_source: bool,
     /// The keyboard arrangement option (B29, `arrange`).
-    pub gfdm_arrange: crate::arrange::ArrangeSetting,
+    pub arrange: crate::arrange::ArrangeSetting,
     /// High-contrast notes in gameplay.
     pub high_contrast: bool,
     /// The language chosen in Settings, saved with the config (`None` = not chosen yet).
@@ -615,7 +615,7 @@ impl AppState {
             speed_anchor: self.speed_anchor,
             reduce_motion: self.reduce_motion,
             edition_same_source: self.edition_same_source,
-            gfdm_arrange: self.gfdm_arrange,
+            arrange: self.arrange,
             high_contrast_notes: self.high_contrast,
             ui_scale: self.view.ui_scale,
             display_mode: self.display_mode,

@@ -1212,7 +1212,7 @@ table! {
         en "Session",
         ja "セッション";
     /// Play options for GuitarFreaks & DrumMania disc charts (B29).
-    pub GROUP_GFDM_ARRANGE =
+    pub GROUP_ARRANGE =
         ko "편곡",
         en "Arrangement",
         ja "アレンジ";
@@ -1289,55 +1289,55 @@ table! {
         ko "시작 마디",
         en "Start Measure",
         ja "開始小節";
-    pub ROW_GFDM_LANES =
+    pub ROW_ARRANGE_LANES =
         ko "편곡 키 수",
         en "Arrange To",
         ja "アレンジのキー数";
-    pub ROW_GFDM_PRESET =
+    pub ROW_ARRANGE_PRESET =
         ko "프리셋",
         en "Preset",
         ja "プリセット";
-    pub ROW_GFDM_ADVANCED =
+    pub ROW_ARRANGE_ADVANCED =
         ko "고급 옵션",
         en "Advanced Options",
         ja "詳細オプション";
-    pub VALUE_GFDM_AUTO =
+    pub VALUE_ARRANGE_AUTO =
         ko "자동",
         en "Auto",
         ja "自動";
-    pub VALUE_GFDM_FLOW =
+    pub VALUE_ARRANGE_FLOW =
         ko "흐름",
         en "Flow",
         ja "流れ";
-    pub VALUE_GFDM_ALT =
+    pub VALUE_ARRANGE_ALT =
         ko "양손 교대",
         en "Alternate",
         ja "両手交互";
-    pub VALUE_GFDM_EASY =
+    pub VALUE_ARRANGE_EASY =
         ko "쉬움",
         en "Easy",
         ja "やさしい";
-    pub VALUE_GFDM_SESSION =
+    pub VALUE_ARRANGE_SESSION =
         ko "세션",
         en "Session",
         ja "セッション";
-    pub VALUE_GFDM_SONG =
+    pub VALUE_ARRANGE_SONG =
         ko "곡 구성",
         en "Song",
         ja "曲構成";
-    pub VALUE_GFDM_NN =
+    pub VALUE_ARRANGE_NN =
         ko "신경망",
         en "Neural",
         ja "ニューラル";
-    pub VALUE_GFDM_NNR =
+    pub VALUE_ARRANGE_NNR =
         ko "신경망+규칙",
         en "Neural + rules",
         ja "ニューラル+ルール";
-    pub VALUE_GFDM_PAT =
+    pub VALUE_ARRANGE_PAT =
         ko "패턴",
         en "Patterns",
         ja "パターン";
-    pub VALUE_GFDM_CUSTOM =
+    pub VALUE_ARRANGE_CUSTOM =
         ko "직접 설정",
         en "Custom",
         ja "カスタム";
@@ -1349,95 +1349,95 @@ table! {
         ko "펼침",
         en "Shown",
         ja "開く";
-    pub ROW_GFDM_PITCH =
+    pub ROW_ARRANGE_PITCH =
         ko "음 높이 (기타)",
         en "Pitch (Guitar)",
         ja "音の高さ (ギター)";
-    pub ROW_GFDM_HOME =
+    pub ROW_ARRANGE_HOME =
         ko "북 자리 (드럼)",
         en "Drum Homes",
         ja "ドラムの定位置";
-    pub ROW_GFDM_STICK =
+    pub ROW_ARRANGE_STICK =
         ko "양손 교대 (드럼)",
         en "Sticking (Drums)",
         ja "左右交互 (ドラム)";
-    pub ROW_GFDM_TRILL =
+    pub ROW_ARRANGE_TRILL =
         ko "트릴",
         en "Trill",
         ja "トリル";
-    pub ROW_GFDM_BAL =
+    pub ROW_ARRANGE_BAL =
         ko "레인 균형",
         en "Lane Balance",
         ja "レーンのバランス";
-    pub ROW_GFDM_HAND =
+    pub ROW_ARRANGE_HAND =
         ko "양손 나누기",
         en "Split Hands",
         ja "両手に分ける";
-    pub ROW_GFDM_VARY =
+    pub ROW_ARRANGE_VARY =
         ko "반복 바꾸기",
         en "Vary Repeats",
         ja "繰り返しを変える";
-    pub ROW_GFDM_EDGE =
+    pub ROW_ARRANGE_EDGE =
         ko "바깥 레인 (8K)",
         en "Outer Lanes (8K)",
         ja "外側のレーン (8K)";
-    pub ROW_GFDM_RUN =
+    pub ROW_ARRANGE_RUN =
         ko "한 손 연속 허용",
         en "One-Hand Run",
         ja "片手で続く数";
-    pub ROW_GFDM_SPLIT =
+    pub ROW_ARRANGE_SPLIT =
         ko "동시치기 양손으로",
         en "Chords on Both Hands",
         ja "同時押しを両手に";
-    pub ROW_GFDM_JJ =
+    pub ROW_ARRANGE_JJ =
         ko "2연타 남기기",
         en "Keep Doubles",
         ja "2連打を残す";
-    pub ROW_GFDM_FIG =
+    pub ROW_ARRANGE_FIG =
         ko "연타를 도형으로",
         en "Figures for Repeats",
         ja "連打を図形に";
-    pub ROW_GFDM_MOTIF =
+    pub ROW_ARRANGE_MOTIF =
         ko "손 모양 반복",
         en "Repeat Hand Shapes",
         ja "手の形を繰り返す";
-    pub ROW_GFDM_ACC =
+    pub ROW_ARRANGE_ACC =
         ko "강세 동시치기",
         en "Accent Chords",
         ja "アクセントの同時押し";
-    pub ROW_GFDM_EVEN =
+    pub ROW_ARRANGE_EVEN =
         ko "밀도 고르게",
         en "Level Density",
         ja "密度をそろえる";
-    pub ROW_GFDM_LN =
+    pub ROW_ARRANGE_LN =
         ko "롱노트 (기타)",
         en "Long Notes (Guitar)",
         ja "ロングノーツ (ギター)";
-    pub ROW_GFDM_FLIP =
+    pub ROW_ARRANGE_FLIP =
         ko "킥 뒤집기",
         en "Flip the Kick",
         ja "キックを反対側へ";
-    pub ROW_GFDM_TRIG =
+    pub ROW_ARRANGE_TRIG =
         ko "바깥 레인에 강세 (8K)",
         en "Accents on Outer Lanes (8K)",
         ja "外側のレーンにアクセント (8K)";
-    pub ROW_GFDM_THIN =
+    pub ROW_ARRANGE_THIN =
         ko "노트 솎기",
         en "Thin Notes",
         ja "ノーツの間引き";
-    pub ROW_GFDM_MIX =
+    pub ROW_ARRANGE_MIX =
         ko "다른 파트 섞기",
         en "Mix Other Parts",
         ja "他のパートを混ぜる";
-    pub ROW_GFDM_JACK =
+    pub ROW_ARRANGE_JACK =
         ko "같은 레인 간격",
         en "Same-Lane Gap",
         ja "同じレーンの間隔";
-    pub ROW_GFDM_NOISE =
+    pub ROW_ARRANGE_NOISE =
         ko "무작위 양",
         en "Randomness",
         ja "ランダムの量";
-    pub ROW_GFDM_SEED =
+    pub ROW_ARRANGE_SEED =
         ko "시드",
         en "Seed",
         ja "シード";
@@ -1710,143 +1710,143 @@ table! {
         ko "이 마디부터 곡을 시작해요. 0이면 처음부터예요. 0이 아니면 연습으로 처리되어 기록되지 않아요.",
         en "Starts the song at this measure. 0 starts from the beginning. Any other value counts as practice and is not saved.",
         ja "この小節から曲を始めます。0 なら最初から始まります。0 以外のときは練習扱いとなり記録されません。";
-    pub HELP_GFDM_LANES =
+    pub HELP_ARRANGE_LANES =
         ko "켜면 채보를 이 키 수로 레인을 다시 짜서 열어요. BMS, 디스크의 IIDX, pop'n, GFDM 채보에 쓰고 더블 플레이 채보는 양쪽 노트를 한데 모아서 짜요. 편곡 채보의 기록은 원본과 따로 남아요.",
         en "Opens charts with their lanes laid out again for this many keys: BMS and disc IIDX, pop'n and GFDM charts. Double play charts put both sides' notes on the one set of lanes. Arranged charts keep their own records.",
         ja "譜面をこのキー数にレーンを組み直して開きます。BMS と、ディスクの IIDX・pop'n・GFDM の譜面に使えます。ダブルプレイの譜面は両側のノーツを一つにまとめて組みます。アレンジ譜面の記録は元の譜面と別に残ります。";
-    pub HELP_GFDM_PRESET =
+    pub HELP_ARRANGE_PRESET =
         ko "자동: 채보의 파트, 키 수, 빠르기를 보고 편곡 규칙을 골라요.",
         en "Auto: chooses the arrangement rules by each chart's part, keys and density.",
         ja "自動: 譜面のパート・キー数・速さを見てアレンジのルールを選びます。";
-    pub HELP_GFDM_PRESET_FLOW =
+    pub HELP_ARRANGE_PRESET_FLOW =
         ko "흐름: 사람이 짠 채보처럼 한 손으로 조금 이어 치고, 동시치기는 양손으로, 2연타는 같은 레인에 둬요.",
         en "Flow: like a hand-made chart. Short runs on one hand, chords on both hands, doubles on one lane.",
         ja "流れ: 人が作った譜面のように、片手で少し続け、同時押しは両手に、2連打は同じレーンに置きます。";
-    pub HELP_GFDM_PRESET_ALT =
+    pub HELP_ARRANGE_PRESET_ALT =
         ko "양손 교대: 빠른 노트를 양손에 번갈아 놓고, 같은 레인을 빠르게 다시 치지 않아요.",
         en "Alternate: quick notes go hand to hand, and no lane is hit twice quickly.",
         ja "両手交互: 速いノーツを両手に交互に置き、同じレーンを速く続けて押しません。";
-    pub HELP_GFDM_PRESET_EASY =
+    pub HELP_ARRANGE_PRESET_EASY =
         ko "쉬움: 흐름과 같고, 150ms보다 촘촘한 노트는 약한 박부터 자동 소리로 돌려요.",
         en "Easy: Flow, with notes closer than 150 ms becoming auto sounds, weak beats first.",
         ja "やさしい: 流れと同じで、150ms より細かいノーツは弱拍から自動の音にします。";
-    pub HELP_GFDM_PRESET_SESSION =
+    pub HELP_ARRANGE_PRESET_SESSION =
         ko "세션: 흐름과 같고, GFDM 채보에서는 이 파트가 쉬는 곳에서 다른 파트의 노트도 쳐요.",
         en "Session: Flow, and on GFDM charts the other parts' notes come in where this part rests.",
         ja "セッション: 流れと同じで、GFDM の譜面ではこのパートが休むところで他のパートのノーツも演奏します。";
-    pub HELP_GFDM_PRESET_SONG =
+    pub HELP_ARRANGE_PRESET_SONG =
         ko "곡 구성: 흐름과 같지만 곡을 네 마디 프레이즈로 나눠요. 드럼은 악기마다 곡 내내 자기 레인(빠른 연타만 옆 레인)을 지키고, 8K 심벌 트리거는 센 구간일수록 많아지고, 필인은 레인을 왼쪽에서 오른쪽으로 훑어요.",
         en "Song: Flow, with the song in four-bar phrases. Each drum keeps its own lane through the song (the one beside it only for quick hits); 8K cymbal triggers grow with the song, and fills sweep the lanes left to right.",
         ja "曲構成: 流れと同じですが、曲を4小節のフレーズに分けます。ドラムは楽器ごとに曲を通して自分のレーン(速い連打だけ隣のレーン)を守り、8K のシンバルトリガーは盛り上がるほど増え、フィルはレーンを左から右へなぞります。";
-    pub HELP_GFDM_PRESET_NN =
+    pub HELP_ARRANGE_PRESET_NN =
         ko "신경망: 사람이 만든 4K, 6K, 8K 채보로 학습한 신경망이 레인을 골라요. 다른 세부 설정은 쓰지 않고, 시드를 바꾸면 다른 채보가 나와요.",
         en "Neural: a network trained on hand-made 4K, 6K and 8K charts picks the lanes. The other settings are not used; another seed gives another chart.",
         ja "ニューラル: 人が作った 4K・6K・8K の譜面で学習したネットワークがレーンを選びます。ほかの詳細設定は使わず、シードを変えると別の譜面になります。";
-    pub HELP_GFDM_PRESET_NNR =
+    pub HELP_ARRANGE_PRESET_NNR =
         ko "신경망+규칙: 신경망이 고르되, 한 레인 연타와 한 손에 몰린 빠른 노트를 피해요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane and fast runs on one hand. Another seed gives another chart.",
         ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打と片手に偏った速いノーツを避けます。シードを変えると別の譜面になります。";
-    pub HELP_GFDM_PRESET_PAT =
+    pub HELP_ARRANGE_PRESET_PAT =
         ko "패턴: 반 마디씩 짜요. 앞에 나온 소리는 같은 레인으로 반복하고, 새 구간은 계단, 지그재그, 트릴, 화음 같은 패턴으로 놓은 뒤 한 레인 연타와 억지 따닥이를 고쳐요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Patterns: laid out half a bar at a time. Sounds that came before come back on the same lanes; new parts take a pattern (stairs, zigzag, trill, chords), then quick repeats on one lane and forced double hits are fixed. Another seed gives another chart.",
         ja "パターン: 半小節ずつ組みます。前に出た音は同じレーンで繰り返し、新しい部分は階段、ジグザグ、トリル、和音などのパターンで置いてから、同じレーンの連打と無理な二連打を直します。シードを変えると別の譜面になります。";
-    pub HELP_GFDM_PRESET_CUSTOM =
+    pub HELP_ARRANGE_PRESET_CUSTOM =
         ko "직접 설정: 고급 옵션에서 고른 규칙을 그대로 써요.",
         en "Custom: uses the rules chosen in the advanced options as they are.",
         ja "カスタム: 詳細オプションで選んだルールをそのまま使います。";
-    pub HELP_GFDM_LN =
+    pub HELP_ARRANGE_LN =
         ko "GFDM 기타, 베이스 채보에서, 키음이 길게 울리는 노트를 롱노트로 만들어요. 길이는 키음 길이를 따르고, 1.5초를 넘거나 다음 노트에 닿으면 줄여요. 자동 프리셋은 켜요.",
         en "GFDM guitar and bass charts: notes whose sound rings long become long notes, as long as the sound, cut at 1.5 s or before the next note. The automatic preset turns it on.",
         ja "GFDM のギター・ベースの譜面で、キー音が長く鳴るノーツをロングノーツにします。長さはキー音に合わせ、1.5秒を超えるときや次のノーツに届くときは短くします。自動プリセットではオンです。";
-    pub HELP_GFDM_ADVANCED =
+    pub HELP_ARRANGE_ADVANCED =
         ko "편곡 규칙을 하나씩 보고 바꿀 수 있게 펼쳐요. 규칙을 바꾸면 프리셋이 직접 설정으로 바뀌어요.",
         en "Shows the arrangement rules one by one so they can be changed. Changing one makes the preset Custom.",
         ja "アレンジのルールを一つずつ見て変えられるように開きます。ルールを変えるとプリセットがカスタムになります。";
-    pub HELP_GFDM_PITCH =
+    pub HELP_ARRANGE_PITCH =
         ko "기타와 베이스에서 낮은 음은 왼쪽, 높은 음은 오른쪽 레인에 놓아요. 끄면 원래 프렛 자리를 따라요.",
         en "Guitar and bass: low notes go to the left lanes, high notes to the right. Off follows the original frets.",
         ja "ギター・ベースで低い音を左、高い音を右のレーンに置きます。オフなら元のフレットの位置に従います。";
-    pub HELP_GFDM_HOME =
+    pub HELP_ARRANGE_HOME =
         ko "드럼에서 북마다 자기 레인을 정해 두어요. 끄면 어느 북이든 아무 레인에나 놓여요.",
         en "Drums: each drum gets its own lane. Off lets any drum go on any lane.",
         ja "ドラムで太鼓ごとに決まったレーンを使います。オフならどの太鼓もどのレーンにも置かれます。";
-    pub HELP_GFDM_STICK =
+    pub HELP_ARRANGE_STICK =
         ko "드럼에서 같은 북을 빠르게 이어 치면 자기 레인과 옆 레인을 번갈아 쳐요.",
         en "Drums: a drum hit again quickly goes between its lane and the one next to it.",
         ja "ドラムで同じ太鼓を速く続けて打つと、自分のレーンと隣のレーンを交互に打ちます。";
-    pub HELP_GFDM_TRILL =
+    pub HELP_ARRANGE_TRILL =
         ko "같은 음이나 같은 북을 빠르게 이어 치면 바로 옆 레인으로 옮겨요.",
         en "A sound or drum hit again quickly moves to the lane right next to the last one.",
         ja "同じ音や同じ太鼓を速く続けると、すぐ隣のレーンに移します。";
-    pub HELP_GFDM_BAL =
+    pub HELP_ARRANGE_BAL =
         ko "한 레인이나 한 손에 노트가 몰리지 않게 해요.",
         en "Keeps notes from piling up on one lane or one hand.",
         ja "ノーツが一つのレーンや片手に偏らないようにします。";
-    pub HELP_GFDM_HAND =
+    pub HELP_ARRANGE_HAND =
         ko "빠르게 이어지는 노트가 한 손에만 몰리지 않게 양손으로 나눠요.",
         en "Splits quick runs between both hands instead of keeping them on one.",
         ja "速く続くノーツが片手に偏らないよう、両手に分けます。";
-    pub HELP_GFDM_VARY =
+    pub HELP_ARRANGE_VARY =
         ko "같은 마디가 다시 나오면 레인 배치를 뒤집거나 옮겨서 다르게 놓아요.",
         en "When a bar comes again, lays it out differently: mirrored or moved over.",
         ja "同じ小節がまた来ると、レーンの配置を反転したりずらしたりして変えます。";
-    pub HELP_GFDM_EDGE =
+    pub HELP_ARRANGE_EDGE =
         ko "8K에서 맨 바깥 두 레인에는 마디 첫 박, 심벌, 강박의 베이스, 긴 노트 같은 강세만 띄엄띄엄 놓아요.",
         en "8K: only accents (a bar's first beat, cymbals, kicks on strong beats, long notes) go on the two outer lanes, spaced apart.",
         ja "8K で一番外側の2レーンには、小節の頭・シンバル・強拍のバス・長いノーツなどのアクセントだけを間を空けて置きます。";
-    pub HELP_GFDM_RUN =
+    pub HELP_ARRANGE_RUN =
         ko "양손 나누기가 켜져 있을 때, 빠른 노트가 한 손에 이만큼까지는 이어져도 돼요. 2~3이면 계단 모양이 나와요.",
         en "With Split Hands on, this many quick notes may stay on one hand. 2 or 3 lets stairs form.",
         ja "両手に分けるがオンのとき、速いノーツがこの数までは片手で続いてもかまいません。2〜3 で階段の形が出ます。";
-    pub HELP_GFDM_SPLIT =
+    pub HELP_ARRANGE_SPLIT =
         ko "노트 두 개가 함께 나오면 양손에 하나씩 놓아요. 6K와 8K에서는 이웃한 레인도 피해요.",
         en "Two notes together go one to each hand; in 6K and 8K they also avoid lanes side by side.",
         ja "ノーツが2つ同時に来ると、両手に1つずつ置きます。6K と 8K では隣り合うレーンも避けます。";
-    pub HELP_GFDM_JJ =
+    pub HELP_ARRANGE_JJ =
         ko "같은 소리가 빠르게 두 번 나오면 같은 레인에 두 번 놓아요. 세 번째부터는 다른 레인으로 가요.",
         en "A sound played twice quickly stays on one lane both times; a third hit moves to another lane.",
         ja "同じ音が速く2回続くと、同じレーンに2回置きます。3回目からは別のレーンに移ります。";
-    pub HELP_GFDM_FIG =
+    pub HELP_ARRANGE_FIG =
         ko "같은 소리가 빠르게 네 번 넘게 이어지면 계단이나 지그재그 같은 한 박짜리 도형으로 놓아요. 마디마다 도형이 바뀌어요.",
         en "A sound repeated quickly four times or more is laid out as a one-beat figure such as stairs or a zigzag; the figure changes each bar.",
         ja "同じ音が速く4回以上続くと、階段やジグザグなど1拍の図形に置きます。小節ごとに図形が変わります。";
-    pub HELP_GFDM_MOTIF =
+    pub HELP_ARRANGE_MOTIF =
         ko "같은 마디가 다시 나오면 처음과 같은 손으로 치게 놓아요. 느린 채보는 레인까지 같게 둬요.",
         en "When a bar comes again it is played with the same hands as the first time; slow charts keep the lanes too.",
         ja "同じ小節がまた来ると、最初と同じ手で押すように置きます。遅い譜面はレーンも同じにします。";
-    pub HELP_GFDM_ACC =
+    pub HELP_ARRANGE_ACC =
         ko "기타와 베이스에서, 드럼이 스네어나 심벌을 치는 박에는 노트 두 개를, 드럼이 없는 약한 자리의 화음은 하나만 놓아요.",
         en "Guitar and bass: two notes on beats where the drums hit a snare or cymbal, and one note for chords on weak places with no drum.",
         ja "ギターとベースで、ドラムがスネアやシンバルを鳴らす拍にはノーツを2つ、ドラムのない弱いところの和音は1つだけ置きます。";
-    pub HELP_GFDM_EVEN =
+    pub HELP_ARRANGE_EVEN =
         ko "기타와 베이스에서, 빠른 구간의 동시치기는 줄이고 느린 구간의 박에는 노트를 더해서 곡 전체의 밀도를 고르게 해요.",
         en "Guitar and bass: fewer notes together where the chart is fast and a second note on the beats where it is slow, so the density stays level through the song.",
         ja "ギターとベースで、速いところの同時押しを減らし、遅いところの拍にノーツを足して、曲全体の密度をそろえます。";
-    pub HELP_GFDM_FLIP =
+    pub HELP_ARRANGE_FLIP =
         ko "박자를 잡는 소리(킥)가 같은 모양으로 다시 나오는 마디마다 한 번씩 걸러 반대쪽 레인에 놓아요. 그 마디의 다른 노트는 그대로 둬요.",
         en "The sound that keeps the beat (the kick) goes to the other side of the lanes every other time its pattern in a bar comes back. The bar's other notes stay where they are.",
         ja "拍を刻む音(キック)が同じ形でまた出る小節では、1回おきに反対側のレーンに置きます。その小節のほかのノーツはそのままです。";
-    pub HELP_GFDM_TRIG =
+    pub HELP_ARRANGE_TRIG =
         ko "8K에서 맨 바깥 두 레인에 박 위의 강세(스네어, 심벌, 긴 음)를 좌우로 번갈아 놓아요. 켜면 바깥 레인 줄 대신 써요.",
         en "8K: accents on the beat (snares, cymbals, long notes) go on the two outer lanes, side to side. Used instead of Outer Lanes.",
         ja "8K で一番外側の2レーンに、拍の上のアクセント(スネア・シンバル・長い音)を左右交互に置きます。オンにすると外側のレーンの代わりに使います。";
-    pub HELP_GFDM_THIN =
+    pub HELP_ARRANGE_THIN =
         ko "노트 사이가 이보다 좁으면 약한 박의 노트를 자동 소리로 돌려요. 강박, 화음, 음이 바뀌는 곳은 남기고, 소리는 그대로 다 나요.",
         en "Where notes are closer than this, weak-beat notes become auto sounds; strong beats, chords and pitch changes stay, and every sound still plays.",
         ja "ノーツの間がこれより狭いと、弱拍のノーツを自動の音にします。強拍・和音・音が変わるところは残し、音はすべてそのまま鳴ります。";
-    pub HELP_GFDM_MIX =
+    pub HELP_ARRANGE_MIX =
         ko "GFDM 채보에서, 이 파트가 쉬는 곳에 다른 파트(드럼이나 기타)의 노트를 그 자리, 그 소리 그대로 가져와요. 클수록 많이 가져와요.",
         en "GFDM charts: brings other parts' notes (drums or guitar) in where this part rests, at their own times with their own sounds. Higher brings more.",
         ja "GFDM の譜面で、このパートが休むところに、他のパート(ドラムやギター)のノーツをその位置・その音のまま持ってきます。大きいほど多く持ってきます。";
-    pub HELP_GFDM_JACK =
+    pub HELP_ARRANGE_JACK =
         ko "같은 레인을 이보다 빨리 다시 치지 않게 해요. 난이도별은 쉬운 채보부터 250ms, 180ms, 125ms예요(GFDM은 BASIC, ADVANCED, EXTREME, 그 밖에는 NORMAL까지, HYPER, 그 위).",
         en "Avoids hitting a lane again sooner than this. By Difficulty is 250 ms, 180 ms and 125 ms from the easiest chart up (GFDM: BASIC, ADVANCED, EXTREME; others: up to NORMAL, HYPER, above).",
         ja "同じレーンをこれより速く打ち直さないようにします。難易度別はやさしい譜面から 250ms、180ms、125ms です(GFDM は BASIC・ADVANCED・EXTREME、ほかは NORMAL まで・HYPER・その上)。";
-    pub HELP_GFDM_NOISE =
+    pub HELP_ARRANGE_NOISE =
         ko "레인을 고를 때 섞는 무작위의 양이에요. 0이면 늘 같은 배치이고, 클수록 시드마다 배치가 달라져요.",
         en "How much randomness goes into choosing lanes. At 0 the layout is always the same; higher values vary it by seed.",
         ja "レーンを選ぶときに混ぜるランダムの量です。0 なら常に同じ配置で、大きいほどシードごとに配置が変わります。";
-    pub HELP_GFDM_SEED =
+    pub HELP_ARRANGE_SEED =
         ko "무작위 배치와 반복 바꾸기를 정하는 수예요. 같은 시드면 늘 같은 채보가 나와요. 무작위 양이 0이고 반복 바꾸기가 꺼져 있으면 쓰지 않아요.",
         en "The number that decides the random layout and the varied repeats. The same seed always gives the same chart. Unused when Randomness is 0 and Vary Repeats is off.",
         ja "ランダムな配置と繰り返しの変え方を決める数です。同じシードなら常に同じ譜面になります。ランダムの量が 0 で繰り返しを変えるがオフのときは使いません。";

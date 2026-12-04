@@ -47,32 +47,32 @@ pub enum OptionId {
     LnMode,
     AutoPlay,
     StartMeasure,
-    GfdmLanes,
-    GfdmPreset,
-    GfdmAdvanced,
-    GfdmPitch,
-    GfdmHome,
-    GfdmStick,
-    GfdmTrill,
-    GfdmBal,
-    GfdmHand,
-    GfdmRun,
-    GfdmVary,
-    GfdmEdge,
-    GfdmSplit,
-    GfdmJj,
-    GfdmFig,
-    GfdmMotif,
-    GfdmAcc,
-    GfdmEven,
-    GfdmFlip,
-    GfdmLn,
-    GfdmTrig,
-    GfdmJack,
-    GfdmThin,
-    GfdmMix,
-    GfdmNoise,
-    GfdmSeed,
+    ArrangeLanes,
+    ArrangePreset,
+    ArrangeAdvanced,
+    ArrangePitch,
+    ArrangeHome,
+    ArrangeStick,
+    ArrangeTrill,
+    ArrangeBal,
+    ArrangeHand,
+    ArrangeRun,
+    ArrangeVary,
+    ArrangeEdge,
+    ArrangeSplit,
+    ArrangeJj,
+    ArrangeFig,
+    ArrangeMotif,
+    ArrangeAcc,
+    ArrangeEven,
+    ArrangeFlip,
+    ArrangeLn,
+    ArrangeTrig,
+    ArrangeJack,
+    ArrangeThin,
+    ArrangeMix,
+    ArrangeNoise,
+    ArrangeSeed,
     // Settings screen.
     Language,
     SongFolders,
@@ -179,144 +179,144 @@ fn build_play_options() -> Vec<OptionDesc> {
             label: strings::ROW_START_MEASURE(),
             help: strings::HELP_START_MEASURE(),
         },
-        gfdm_row(
-            OptionId::GfdmLanes,
-            strings::ROW_GFDM_LANES(),
-            strings::HELP_GFDM_LANES(),
+        arrange_row(
+            OptionId::ArrangeLanes,
+            strings::ROW_ARRANGE_LANES(),
+            strings::HELP_ARRANGE_LANES(),
         ),
-        gfdm_row(
-            OptionId::GfdmPreset,
-            strings::ROW_GFDM_PRESET(),
-            strings::HELP_GFDM_PRESET(),
+        arrange_row(
+            OptionId::ArrangePreset,
+            strings::ROW_ARRANGE_PRESET(),
+            strings::HELP_ARRANGE_PRESET(),
         ),
-        gfdm_row(
-            OptionId::GfdmAdvanced,
-            strings::ROW_GFDM_ADVANCED(),
-            strings::HELP_GFDM_ADVANCED(),
+        arrange_row(
+            OptionId::ArrangeAdvanced,
+            strings::ROW_ARRANGE_ADVANCED(),
+            strings::HELP_ARRANGE_ADVANCED(),
         ),
-        gfdm_row(
-            OptionId::GfdmPitch,
-            strings::ROW_GFDM_PITCH(),
-            strings::HELP_GFDM_PITCH(),
+        arrange_row(
+            OptionId::ArrangePitch,
+            strings::ROW_ARRANGE_PITCH(),
+            strings::HELP_ARRANGE_PITCH(),
         ),
-        gfdm_row(
-            OptionId::GfdmHome,
-            strings::ROW_GFDM_HOME(),
-            strings::HELP_GFDM_HOME(),
+        arrange_row(
+            OptionId::ArrangeHome,
+            strings::ROW_ARRANGE_HOME(),
+            strings::HELP_ARRANGE_HOME(),
         ),
-        gfdm_row(
-            OptionId::GfdmStick,
-            strings::ROW_GFDM_STICK(),
-            strings::HELP_GFDM_STICK(),
+        arrange_row(
+            OptionId::ArrangeStick,
+            strings::ROW_ARRANGE_STICK(),
+            strings::HELP_ARRANGE_STICK(),
         ),
-        gfdm_row(
-            OptionId::GfdmTrill,
-            strings::ROW_GFDM_TRILL(),
-            strings::HELP_GFDM_TRILL(),
+        arrange_row(
+            OptionId::ArrangeTrill,
+            strings::ROW_ARRANGE_TRILL(),
+            strings::HELP_ARRANGE_TRILL(),
         ),
-        gfdm_row(
-            OptionId::GfdmBal,
-            strings::ROW_GFDM_BAL(),
-            strings::HELP_GFDM_BAL(),
+        arrange_row(
+            OptionId::ArrangeBal,
+            strings::ROW_ARRANGE_BAL(),
+            strings::HELP_ARRANGE_BAL(),
         ),
-        gfdm_row(
-            OptionId::GfdmHand,
-            strings::ROW_GFDM_HAND(),
-            strings::HELP_GFDM_HAND(),
+        arrange_row(
+            OptionId::ArrangeHand,
+            strings::ROW_ARRANGE_HAND(),
+            strings::HELP_ARRANGE_HAND(),
         ),
-        gfdm_row(
-            OptionId::GfdmRun,
-            strings::ROW_GFDM_RUN(),
-            strings::HELP_GFDM_RUN(),
+        arrange_row(
+            OptionId::ArrangeRun,
+            strings::ROW_ARRANGE_RUN(),
+            strings::HELP_ARRANGE_RUN(),
         ),
-        gfdm_row(
-            OptionId::GfdmVary,
-            strings::ROW_GFDM_VARY(),
-            strings::HELP_GFDM_VARY(),
+        arrange_row(
+            OptionId::ArrangeVary,
+            strings::ROW_ARRANGE_VARY(),
+            strings::HELP_ARRANGE_VARY(),
         ),
-        gfdm_row(
-            OptionId::GfdmEdge,
-            strings::ROW_GFDM_EDGE(),
-            strings::HELP_GFDM_EDGE(),
+        arrange_row(
+            OptionId::ArrangeEdge,
+            strings::ROW_ARRANGE_EDGE(),
+            strings::HELP_ARRANGE_EDGE(),
         ),
-        gfdm_row(
-            OptionId::GfdmSplit,
-            strings::ROW_GFDM_SPLIT(),
-            strings::HELP_GFDM_SPLIT(),
+        arrange_row(
+            OptionId::ArrangeSplit,
+            strings::ROW_ARRANGE_SPLIT(),
+            strings::HELP_ARRANGE_SPLIT(),
         ),
-        gfdm_row(
-            OptionId::GfdmJj,
-            strings::ROW_GFDM_JJ(),
-            strings::HELP_GFDM_JJ(),
+        arrange_row(
+            OptionId::ArrangeJj,
+            strings::ROW_ARRANGE_JJ(),
+            strings::HELP_ARRANGE_JJ(),
         ),
-        gfdm_row(
-            OptionId::GfdmFig,
-            strings::ROW_GFDM_FIG(),
-            strings::HELP_GFDM_FIG(),
+        arrange_row(
+            OptionId::ArrangeFig,
+            strings::ROW_ARRANGE_FIG(),
+            strings::HELP_ARRANGE_FIG(),
         ),
-        gfdm_row(
-            OptionId::GfdmMotif,
-            strings::ROW_GFDM_MOTIF(),
-            strings::HELP_GFDM_MOTIF(),
+        arrange_row(
+            OptionId::ArrangeMotif,
+            strings::ROW_ARRANGE_MOTIF(),
+            strings::HELP_ARRANGE_MOTIF(),
         ),
-        gfdm_row(
-            OptionId::GfdmAcc,
-            strings::ROW_GFDM_ACC(),
-            strings::HELP_GFDM_ACC(),
+        arrange_row(
+            OptionId::ArrangeAcc,
+            strings::ROW_ARRANGE_ACC(),
+            strings::HELP_ARRANGE_ACC(),
         ),
-        gfdm_row(
-            OptionId::GfdmEven,
-            strings::ROW_GFDM_EVEN(),
-            strings::HELP_GFDM_EVEN(),
+        arrange_row(
+            OptionId::ArrangeEven,
+            strings::ROW_ARRANGE_EVEN(),
+            strings::HELP_ARRANGE_EVEN(),
         ),
-        gfdm_row(
-            OptionId::GfdmFlip,
-            strings::ROW_GFDM_FLIP(),
-            strings::HELP_GFDM_FLIP(),
+        arrange_row(
+            OptionId::ArrangeFlip,
+            strings::ROW_ARRANGE_FLIP(),
+            strings::HELP_ARRANGE_FLIP(),
         ),
-        gfdm_row(
-            OptionId::GfdmLn,
-            strings::ROW_GFDM_LN(),
-            strings::HELP_GFDM_LN(),
+        arrange_row(
+            OptionId::ArrangeLn,
+            strings::ROW_ARRANGE_LN(),
+            strings::HELP_ARRANGE_LN(),
         ),
-        gfdm_row(
-            OptionId::GfdmTrig,
-            strings::ROW_GFDM_TRIG(),
-            strings::HELP_GFDM_TRIG(),
+        arrange_row(
+            OptionId::ArrangeTrig,
+            strings::ROW_ARRANGE_TRIG(),
+            strings::HELP_ARRANGE_TRIG(),
         ),
-        gfdm_row(
-            OptionId::GfdmJack,
-            strings::ROW_GFDM_JACK(),
-            strings::HELP_GFDM_JACK(),
+        arrange_row(
+            OptionId::ArrangeJack,
+            strings::ROW_ARRANGE_JACK(),
+            strings::HELP_ARRANGE_JACK(),
         ),
-        gfdm_row(
-            OptionId::GfdmThin,
-            strings::ROW_GFDM_THIN(),
-            strings::HELP_GFDM_THIN(),
+        arrange_row(
+            OptionId::ArrangeThin,
+            strings::ROW_ARRANGE_THIN(),
+            strings::HELP_ARRANGE_THIN(),
         ),
-        gfdm_row(
-            OptionId::GfdmMix,
-            strings::ROW_GFDM_MIX(),
-            strings::HELP_GFDM_MIX(),
+        arrange_row(
+            OptionId::ArrangeMix,
+            strings::ROW_ARRANGE_MIX(),
+            strings::HELP_ARRANGE_MIX(),
         ),
-        gfdm_row(
-            OptionId::GfdmNoise,
-            strings::ROW_GFDM_NOISE(),
-            strings::HELP_GFDM_NOISE(),
+        arrange_row(
+            OptionId::ArrangeNoise,
+            strings::ROW_ARRANGE_NOISE(),
+            strings::HELP_ARRANGE_NOISE(),
         ),
-        gfdm_row(
-            OptionId::GfdmSeed,
-            strings::ROW_GFDM_SEED(),
-            strings::HELP_GFDM_SEED(),
+        arrange_row(
+            OptionId::ArrangeSeed,
+            strings::ROW_ARRANGE_SEED(),
+            strings::HELP_ARRANGE_SEED(),
         ),
     ]
 }
 
 /// A row of the arrangement group (B29, `arrange`).
-fn gfdm_row(id: OptionId, label: &'static str, help: &'static str) -> OptionDesc {
+fn arrange_row(id: OptionId, label: &'static str, help: &'static str) -> OptionDesc {
     OptionDesc {
         id,
-        group: strings::GROUP_GFDM_ARRANGE(),
+        group: strings::GROUP_ARRANGE(),
         label,
         help,
     }
@@ -333,50 +333,50 @@ pub fn play_options() -> &'static [OptionDesc] {
 pub fn help(gfdm: &crate::arrange::ArrangeSetting, desc: &OptionDesc) -> &'static str {
     use crate::arrange::PresetChoice;
     use chart_arrange::Preset;
-    if desc.id != OptionId::GfdmPreset {
+    if desc.id != OptionId::ArrangePreset {
         return desc.help;
     }
     match gfdm.preset {
-        PresetChoice::Auto => strings::HELP_GFDM_PRESET(),
-        PresetChoice::Named(Preset::Flow) => strings::HELP_GFDM_PRESET_FLOW(),
-        PresetChoice::Named(Preset::Alternate) => strings::HELP_GFDM_PRESET_ALT(),
-        PresetChoice::Named(Preset::Easy) => strings::HELP_GFDM_PRESET_EASY(),
-        PresetChoice::Named(Preset::Session) => strings::HELP_GFDM_PRESET_SESSION(),
-        PresetChoice::Named(Preset::Song) => strings::HELP_GFDM_PRESET_SONG(),
-        PresetChoice::Named(Preset::Neural) => strings::HELP_GFDM_PRESET_NN(),
-        PresetChoice::Named(Preset::NeuralRule) => strings::HELP_GFDM_PRESET_NNR(),
-        PresetChoice::Named(Preset::Pattern) => strings::HELP_GFDM_PRESET_PAT(),
-        PresetChoice::Custom => strings::HELP_GFDM_PRESET_CUSTOM(),
+        PresetChoice::Auto => strings::HELP_ARRANGE_PRESET(),
+        PresetChoice::Named(Preset::Flow) => strings::HELP_ARRANGE_PRESET_FLOW(),
+        PresetChoice::Named(Preset::Alternate) => strings::HELP_ARRANGE_PRESET_ALT(),
+        PresetChoice::Named(Preset::Easy) => strings::HELP_ARRANGE_PRESET_EASY(),
+        PresetChoice::Named(Preset::Session) => strings::HELP_ARRANGE_PRESET_SESSION(),
+        PresetChoice::Named(Preset::Song) => strings::HELP_ARRANGE_PRESET_SONG(),
+        PresetChoice::Named(Preset::Neural) => strings::HELP_ARRANGE_PRESET_NN(),
+        PresetChoice::Named(Preset::NeuralRule) => strings::HELP_ARRANGE_PRESET_NNR(),
+        PresetChoice::Named(Preset::Pattern) => strings::HELP_ARRANGE_PRESET_PAT(),
+        PresetChoice::Custom => strings::HELP_ARRANGE_PRESET_CUSTOM(),
     }
 }
 
 /// A GFDM arrangement feature row: shown only with the advanced rows open.
-fn gfdm_feature(id: OptionId) -> bool {
+fn arrange_feature(id: OptionId) -> bool {
     matches!(
         id,
-        OptionId::GfdmPitch
-            | OptionId::GfdmHome
-            | OptionId::GfdmStick
-            | OptionId::GfdmTrill
-            | OptionId::GfdmBal
-            | OptionId::GfdmHand
-            | OptionId::GfdmRun
-            | OptionId::GfdmVary
-            | OptionId::GfdmEdge
-            | OptionId::GfdmSplit
-            | OptionId::GfdmJj
-            | OptionId::GfdmFig
-            | OptionId::GfdmMotif
-            | OptionId::GfdmAcc
-            | OptionId::GfdmEven
-            | OptionId::GfdmFlip
-            | OptionId::GfdmLn
-            | OptionId::GfdmTrig
-            | OptionId::GfdmJack
-            | OptionId::GfdmThin
-            | OptionId::GfdmMix
-            | OptionId::GfdmNoise
-            | OptionId::GfdmSeed
+        OptionId::ArrangePitch
+            | OptionId::ArrangeHome
+            | OptionId::ArrangeStick
+            | OptionId::ArrangeTrill
+            | OptionId::ArrangeBal
+            | OptionId::ArrangeHand
+            | OptionId::ArrangeRun
+            | OptionId::ArrangeVary
+            | OptionId::ArrangeEdge
+            | OptionId::ArrangeSplit
+            | OptionId::ArrangeJj
+            | OptionId::ArrangeFig
+            | OptionId::ArrangeMotif
+            | OptionId::ArrangeAcc
+            | OptionId::ArrangeEven
+            | OptionId::ArrangeFlip
+            | OptionId::ArrangeLn
+            | OptionId::ArrangeTrig
+            | OptionId::ArrangeJack
+            | OptionId::ArrangeThin
+            | OptionId::ArrangeMix
+            | OptionId::ArrangeNoise
+            | OptionId::ArrangeSeed
     )
 }
 
@@ -391,7 +391,7 @@ pub fn play_rows(advanced: bool) -> &'static [OptionDesc] {
     per_lang(&CELLS, || {
         build_play_options()
             .into_iter()
-            .filter(|d| !gfdm_feature(d.id))
+            .filter(|d| !arrange_feature(d.id))
             .collect()
     })
 }
@@ -817,66 +817,66 @@ pub fn value(state: &AppState, id: OptionId) -> String {
         },
         OptionId::AutoPlay => on_off(state.is_auto_play).to_string(),
         OptionId::StartMeasure => format!("M.{}", state.start_measure),
-        OptionId::GfdmLanes => {
-            let g = &state.gfdm_arrange;
+        OptionId::ArrangeLanes => {
+            let g = &state.arrange;
             if g.on {
                 format!("{}K", g.arrange.lanes)
             } else {
                 strings::VALUE_OFF().to_string()
             }
         }
-        OptionId::GfdmPreset => {
+        OptionId::ArrangePreset => {
             use crate::arrange::PresetChoice;
             use chart_arrange::Preset;
-            match state.gfdm_arrange.preset {
-                PresetChoice::Auto => strings::VALUE_GFDM_AUTO(),
-                PresetChoice::Named(Preset::Flow) => strings::VALUE_GFDM_FLOW(),
-                PresetChoice::Named(Preset::Alternate) => strings::VALUE_GFDM_ALT(),
-                PresetChoice::Named(Preset::Easy) => strings::VALUE_GFDM_EASY(),
-                PresetChoice::Named(Preset::Session) => strings::VALUE_GFDM_SESSION(),
-                PresetChoice::Named(Preset::Song) => strings::VALUE_GFDM_SONG(),
-                PresetChoice::Named(Preset::Neural) => strings::VALUE_GFDM_NN(),
-                PresetChoice::Named(Preset::NeuralRule) => strings::VALUE_GFDM_NNR(),
-                PresetChoice::Named(Preset::Pattern) => strings::VALUE_GFDM_PAT(),
-                PresetChoice::Custom => strings::VALUE_GFDM_CUSTOM(),
+            match state.arrange.preset {
+                PresetChoice::Auto => strings::VALUE_ARRANGE_AUTO(),
+                PresetChoice::Named(Preset::Flow) => strings::VALUE_ARRANGE_FLOW(),
+                PresetChoice::Named(Preset::Alternate) => strings::VALUE_ARRANGE_ALT(),
+                PresetChoice::Named(Preset::Easy) => strings::VALUE_ARRANGE_EASY(),
+                PresetChoice::Named(Preset::Session) => strings::VALUE_ARRANGE_SESSION(),
+                PresetChoice::Named(Preset::Song) => strings::VALUE_ARRANGE_SONG(),
+                PresetChoice::Named(Preset::Neural) => strings::VALUE_ARRANGE_NN(),
+                PresetChoice::Named(Preset::NeuralRule) => strings::VALUE_ARRANGE_NNR(),
+                PresetChoice::Named(Preset::Pattern) => strings::VALUE_ARRANGE_PAT(),
+                PresetChoice::Custom => strings::VALUE_ARRANGE_CUSTOM(),
             }
             .to_string()
         }
-        OptionId::GfdmAdvanced => if state.gfdm_arrange.advanced {
+        OptionId::ArrangeAdvanced => if state.arrange.advanced {
             strings::VALUE_UNFOLDED()
         } else {
             strings::VALUE_FOLDED()
         }
         .to_string(),
-        OptionId::GfdmLn => on_off(state.gfdm_arrange.shown().ln).to_string(),
-        OptionId::GfdmPitch => on_off(state.gfdm_arrange.shown().pitch).to_string(),
-        OptionId::GfdmHome => on_off(state.gfdm_arrange.shown().home).to_string(),
-        OptionId::GfdmStick => on_off(state.gfdm_arrange.shown().stick).to_string(),
-        OptionId::GfdmTrill => on_off(state.gfdm_arrange.shown().trill).to_string(),
-        OptionId::GfdmBal => on_off(state.gfdm_arrange.shown().bal).to_string(),
-        OptionId::GfdmHand => on_off(state.gfdm_arrange.shown().hand).to_string(),
-        OptionId::GfdmVary => on_off(state.gfdm_arrange.shown().vary).to_string(),
-        OptionId::GfdmEdge => on_off(state.gfdm_arrange.shown().edge).to_string(),
-        OptionId::GfdmRun => state.gfdm_arrange.shown().run.max(1).to_string(),
-        OptionId::GfdmSplit => on_off(state.gfdm_arrange.shown().split).to_string(),
-        OptionId::GfdmJj => on_off(state.gfdm_arrange.shown().jj).to_string(),
-        OptionId::GfdmFig => on_off(state.gfdm_arrange.shown().fig).to_string(),
-        OptionId::GfdmMotif => on_off(state.gfdm_arrange.shown().motif).to_string(),
-        OptionId::GfdmAcc => on_off(state.gfdm_arrange.shown().acc).to_string(),
-        OptionId::GfdmEven => on_off(state.gfdm_arrange.shown().even).to_string(),
-        OptionId::GfdmFlip => on_off(state.gfdm_arrange.shown().flip).to_string(),
-        OptionId::GfdmTrig => on_off(state.gfdm_arrange.shown().trig).to_string(),
-        OptionId::GfdmJack => match state.gfdm_arrange.shown().jack_ms {
+        OptionId::ArrangeLn => on_off(state.arrange.shown().ln).to_string(),
+        OptionId::ArrangePitch => on_off(state.arrange.shown().pitch).to_string(),
+        OptionId::ArrangeHome => on_off(state.arrange.shown().home).to_string(),
+        OptionId::ArrangeStick => on_off(state.arrange.shown().stick).to_string(),
+        OptionId::ArrangeTrill => on_off(state.arrange.shown().trill).to_string(),
+        OptionId::ArrangeBal => on_off(state.arrange.shown().bal).to_string(),
+        OptionId::ArrangeHand => on_off(state.arrange.shown().hand).to_string(),
+        OptionId::ArrangeVary => on_off(state.arrange.shown().vary).to_string(),
+        OptionId::ArrangeEdge => on_off(state.arrange.shown().edge).to_string(),
+        OptionId::ArrangeRun => state.arrange.shown().run.max(1).to_string(),
+        OptionId::ArrangeSplit => on_off(state.arrange.shown().split).to_string(),
+        OptionId::ArrangeJj => on_off(state.arrange.shown().jj).to_string(),
+        OptionId::ArrangeFig => on_off(state.arrange.shown().fig).to_string(),
+        OptionId::ArrangeMotif => on_off(state.arrange.shown().motif).to_string(),
+        OptionId::ArrangeAcc => on_off(state.arrange.shown().acc).to_string(),
+        OptionId::ArrangeEven => on_off(state.arrange.shown().even).to_string(),
+        OptionId::ArrangeFlip => on_off(state.arrange.shown().flip).to_string(),
+        OptionId::ArrangeTrig => on_off(state.arrange.shown().trig).to_string(),
+        OptionId::ArrangeJack => match state.arrange.shown().jack_ms {
             Some(ms) => strings::fill(strings::VALUE_MS(), &[&ms.to_string()]),
             None => strings::VALUE_BY_DIFFICULTY().to_string(),
         },
-        OptionId::GfdmThin => match state.gfdm_arrange.shown().thin_ms {
+        OptionId::ArrangeThin => match state.arrange.shown().thin_ms {
             Some(ms) => strings::fill(strings::VALUE_MS(), &[&ms.to_string()]),
             None => strings::VALUE_OFF().to_string(),
         },
-        OptionId::GfdmMix => state.gfdm_arrange.shown().mix.to_string(),
-        OptionId::GfdmNoise => state.gfdm_arrange.shown().noise.to_string(),
-        OptionId::GfdmSeed => state.gfdm_arrange.shown().seed.to_string(),
+        OptionId::ArrangeMix => state.arrange.shown().mix.to_string(),
+        OptionId::ArrangeNoise => state.arrange.shown().noise.to_string(),
+        OptionId::ArrangeSeed => state.arrange.shown().seed.to_string(),
         OptionId::Language => language_label(strings::lang()).to_string(),
         OptionId::SongFolders => strings::fill(
             strings::VALUE_FOLDERS(),
@@ -982,32 +982,32 @@ pub fn step(state: &mut AppState, id: OptionId, forward: bool) {
             state.resort_songs();
         }
         OptionId::AutoPlay => state.is_auto_play = !state.is_auto_play,
-        OptionId::GfdmLanes => state.gfdm_arrange.step_lanes(forward),
-        OptionId::GfdmPreset => state.gfdm_arrange.step_preset(forward),
-        OptionId::GfdmLn => flip(&mut state.gfdm_arrange.edit().ln),
-        OptionId::GfdmAdvanced => flip(&mut state.gfdm_arrange.advanced),
-        OptionId::GfdmPitch => flip(&mut state.gfdm_arrange.edit().pitch),
-        OptionId::GfdmHome => flip(&mut state.gfdm_arrange.edit().home),
-        OptionId::GfdmStick => flip(&mut state.gfdm_arrange.edit().stick),
-        OptionId::GfdmTrill => flip(&mut state.gfdm_arrange.edit().trill),
-        OptionId::GfdmBal => flip(&mut state.gfdm_arrange.edit().bal),
-        OptionId::GfdmHand => flip(&mut state.gfdm_arrange.edit().hand),
-        OptionId::GfdmVary => flip(&mut state.gfdm_arrange.edit().vary),
-        OptionId::GfdmEdge => flip(&mut state.gfdm_arrange.edit().edge),
-        OptionId::GfdmRun => state.gfdm_arrange.step_run(forward),
-        OptionId::GfdmSplit => flip(&mut state.gfdm_arrange.edit().split),
-        OptionId::GfdmJj => flip(&mut state.gfdm_arrange.edit().jj),
-        OptionId::GfdmFig => flip(&mut state.gfdm_arrange.edit().fig),
-        OptionId::GfdmMotif => flip(&mut state.gfdm_arrange.edit().motif),
-        OptionId::GfdmAcc => flip(&mut state.gfdm_arrange.edit().acc),
-        OptionId::GfdmEven => flip(&mut state.gfdm_arrange.edit().even),
-        OptionId::GfdmFlip => flip(&mut state.gfdm_arrange.edit().flip),
-        OptionId::GfdmTrig => flip(&mut state.gfdm_arrange.edit().trig),
-        OptionId::GfdmJack => state.gfdm_arrange.step_jack(forward),
-        OptionId::GfdmThin => state.gfdm_arrange.step_thin(forward),
-        OptionId::GfdmMix => state.gfdm_arrange.step_mix(forward),
-        OptionId::GfdmNoise => state.gfdm_arrange.step_noise(forward),
-        OptionId::GfdmSeed => state.gfdm_arrange.step_seed(forward),
+        OptionId::ArrangeLanes => state.arrange.step_lanes(forward),
+        OptionId::ArrangePreset => state.arrange.step_preset(forward),
+        OptionId::ArrangeLn => flip(&mut state.arrange.edit().ln),
+        OptionId::ArrangeAdvanced => flip(&mut state.arrange.advanced),
+        OptionId::ArrangePitch => flip(&mut state.arrange.edit().pitch),
+        OptionId::ArrangeHome => flip(&mut state.arrange.edit().home),
+        OptionId::ArrangeStick => flip(&mut state.arrange.edit().stick),
+        OptionId::ArrangeTrill => flip(&mut state.arrange.edit().trill),
+        OptionId::ArrangeBal => flip(&mut state.arrange.edit().bal),
+        OptionId::ArrangeHand => flip(&mut state.arrange.edit().hand),
+        OptionId::ArrangeVary => flip(&mut state.arrange.edit().vary),
+        OptionId::ArrangeEdge => flip(&mut state.arrange.edit().edge),
+        OptionId::ArrangeRun => state.arrange.step_run(forward),
+        OptionId::ArrangeSplit => flip(&mut state.arrange.edit().split),
+        OptionId::ArrangeJj => flip(&mut state.arrange.edit().jj),
+        OptionId::ArrangeFig => flip(&mut state.arrange.edit().fig),
+        OptionId::ArrangeMotif => flip(&mut state.arrange.edit().motif),
+        OptionId::ArrangeAcc => flip(&mut state.arrange.edit().acc),
+        OptionId::ArrangeEven => flip(&mut state.arrange.edit().even),
+        OptionId::ArrangeFlip => flip(&mut state.arrange.edit().flip),
+        OptionId::ArrangeTrig => flip(&mut state.arrange.edit().trig),
+        OptionId::ArrangeJack => state.arrange.step_jack(forward),
+        OptionId::ArrangeThin => state.arrange.step_thin(forward),
+        OptionId::ArrangeMix => state.arrange.step_mix(forward),
+        OptionId::ArrangeNoise => state.arrange.step_noise(forward),
+        OptionId::ArrangeSeed => state.arrange.step_seed(forward),
         OptionId::StartMeasure => {
             state.start_measure = start_measure_next(state.start_measure, forward);
         }
@@ -1436,23 +1436,23 @@ mod tests {
     }
 
     #[test]
-    fn folded_play_rows_leave_out_only_the_gfdm_feature_rows() {
+    fn folded_play_rows_leave_out_only_the_arrange_feature_rows() {
         let all = play_options();
         let folded = play_rows(false);
         assert_eq!(play_rows(true).len(), all.len());
         let kept: Vec<OptionId> = all
             .iter()
             .map(|d| d.id)
-            .filter(|&id| !gfdm_feature(id))
+            .filter(|&id| !arrange_feature(id))
             .collect();
         assert_eq!(folded.iter().map(|d| d.id).collect::<Vec<_>>(), kept);
         // The rows up to the fold keep their places, so the highlighted row
         // stays on "advanced options" when it folds.
         let fold = all
             .iter()
-            .position(|d| d.id == OptionId::GfdmAdvanced)
+            .position(|d| d.id == OptionId::ArrangeAdvanced)
             .unwrap();
-        assert_eq!(folded[fold].id, OptionId::GfdmAdvanced);
+        assert_eq!(folded[fold].id, OptionId::ArrangeAdvanced);
         assert_eq!(folded.len(), fold + 1);
         assert_eq!(all.len() - folded.len(), 23);
     }

@@ -121,7 +121,7 @@ pub fn queue_start_gameplay(state: &mut AppState, song: &SongMetadata) {
     // course plays its charts as listed, a replay the chart it recorded.
     use crate::arrange::Target;
     let target = (state.course.is_none() && !state.is_replay_playback)
-        .then(|| state.gfdm_arrange.target(song))
+        .then(|| state.arrange.target(song))
         .flatten();
     state.loading_meta = None;
     let arranged;

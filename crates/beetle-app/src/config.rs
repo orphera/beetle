@@ -314,9 +314,9 @@ pub struct AppConfig {
     /// Choosing an edition also picks it for other songs from the same
     /// source (`edition_same_source=ON`, B18 plan 4.3).
     pub edition_same_source: bool,
-    /// The GFDM keyboard arrangement option (`gfdm_arrange=6k+pitch+...`,
-    /// `gfdm_arrange_on=ON`; B29).
-    pub gfdm_arrange: crate::arrange::ArrangeSetting,
+    /// The GFDM keyboard arrangement option (`arrange=6k+pitch+...`,
+    /// `arrange_on=ON`; B29).
+    pub arrange: crate::arrange::ArrangeSetting,
     /// High-contrast notes in gameplay (`high_contrast_notes=ON`).
     pub high_contrast_notes: bool,
     /// Menu UI scale in percent (`ui_scale=80..=150`, steps of 10; 100 = default).
@@ -362,7 +362,7 @@ impl Default for AppConfig {
             reduce_flashes: false,
             reduce_motion: false,
             edition_same_source: false,
-            gfdm_arrange: Default::default(),
+            arrange: Default::default(),
             high_contrast_notes: false,
             speed_anchor: SpeedAnchor::Start,
             ui_scale: UI_SCALE_DEFAULT,
@@ -565,15 +565,15 @@ impl AppConfig {
                 "speed_anchor" => config.speed_anchor = SpeedAnchor::parse(val).unwrap_or_default(),
                 "reduce_motion" => config.reduce_motion = val == "ON",
                 "edition_same_source" => config.edition_same_source = val == "ON",
-                "gfdm_arrange_on" => config.gfdm_arrange.on = val == "ON",
-                "gfdm_arrange_preset" => {
+                "arrange_on" => config.arrange.on = val == "ON",
+                "arrange_preset" => {
                     if let Some(p) = crate::arrange::PresetChoice::parse(val) {
-                        config.gfdm_arrange.preset = p;
+                        config.arrange.preset = p;
                     }
                 }
-                "gfdm_arrange" => {
+                "arrange" => {
                     if let Some(a) = chart_arrange::Arrange::parse(val) {
-                        config.gfdm_arrange.arrange = a;
+                        config.arrange.arrange = a;
                     }
                 }
                 "high_contrast_notes" => config.high_contrast_notes = val == "ON",
@@ -662,16 +662,10 @@ impl AppConfig {
         if self.edition_same_source {
             out.push_str("edition_same_source=ON\n");
         }
-        out.push_str(&format!(
-            "gfdm_arrange={}\n",
-            self.gfdm_arrange.config_value()
-        ));
-        out.push_str(&format!(
-            "gfdm_arrange_preset={}\n",
-            self.gfdm_arrange.preset.name()
-        ));
-        if self.gfdm_arrange.on {
-            out.push_str("gfdm_arrange_on=ON\n");
+        out.push_str(&format!("arrange={}\n", self.arrange.config_value()));
+        out.push_str(&format!("arrange_preset={}\n", self.arrange.preset.name()));
+        if self.arrange.on {
+            out.push_str("arrange_on=ON\n");
         }
         for (i, &mode) in MODE_SLOTS.iter().enumerate() {
             if let Some((preset, bindings)) = &self.key_layouts[i] {
@@ -801,7 +795,7 @@ mod tests {
             judge_position: JudgePosition::Lower,
             reduce_flashes: true,
             speed_anchor: SpeedAnchor::Main,
-            gfdm_arrange: crate::arrange::ArrangeSetting {
+            arrange: crate::arrange::ArrangeSetting {
                 on: true,
                 preset: crate::arrange::PresetChoice::Named(chart_arrange::Preset::Easy),
                 arrange: chart_arrange::Arrange::parse("8k+trill+j180+r3+s42").unwrap(),
@@ -848,7 +842,7 @@ mod tests {
         assert_eq!(config.judge_position, parsed.judge_position);
         assert_eq!(config.reduce_flashes, parsed.reduce_flashes);
         assert_eq!(parsed.speed_anchor, SpeedAnchor::Main);
-        assert_eq!(config.gfdm_arrange, parsed.gfdm_arrange);
+        assert_eq!(config.arrange, parsed.arrange);
         assert_eq!(config.bga_enabled, parsed.bga_enabled);
         assert_eq!(config.field_position, parsed.field_position);
         assert_eq!(config.scratch_sides, parsed.scratch_sides);

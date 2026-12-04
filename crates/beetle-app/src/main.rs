@@ -348,7 +348,7 @@ impl ApplicationHandler for BeetleApp {
             scroll_bpm: 130.0,
             reduce_motion: saved_config.reduce_motion,
             edition_same_source: saved_config.edition_same_source,
-            gfdm_arrange: saved_config.gfdm_arrange,
+            arrange: saved_config.arrange,
             high_contrast: saved_config.high_contrast_notes,
             language: saved_config.language,
             display_mode: saved_config.display_mode,
@@ -424,7 +424,7 @@ impl ApplicationHandler for BeetleApp {
         app_state.recompute_entries();
         (app_state.show_option_modal, app_state.show_exit_modal) = devtools::modal_requested();
         if let Some(row) = devtools::start_settings_row().filter(|_| app_state.show_option_modal) {
-            let rows = options_table::play_rows(app_state.gfdm_arrange.advanced);
+            let rows = options_table::play_rows(app_state.arrange.advanced);
             app_state.modal_row = row.min(rows.len() - 1);
         }
         app_state.show_help = devtools::help_requested();

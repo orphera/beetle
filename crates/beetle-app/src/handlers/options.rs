@@ -34,7 +34,7 @@ pub fn move_row(row: &mut usize, len: usize, down: bool) {
 pub fn move_option_row(state: &mut AppState, down: bool) {
     move_row(
         &mut state.modal_row,
-        play_rows(state.gfdm_arrange.advanced).len(),
+        play_rows(state.arrange.advanced).len(),
         down,
     );
 }
@@ -67,7 +67,7 @@ pub fn handle_option_modal_input(state: &mut AppState, code: KeyCode) {
 
 /// Changes the value of row `row` of the play options one step and saves.
 pub fn change_option(state: &mut AppState, row: usize, forward: bool) {
-    if let Some(desc) = play_rows(state.gfdm_arrange.advanced).get(row) {
+    if let Some(desc) = play_rows(state.arrange.advanced).get(row) {
         play_ui(state, UiSound::Move);
         options_table::step(state, desc.id, forward);
         state.save_config();

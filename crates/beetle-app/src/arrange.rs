@@ -42,7 +42,7 @@ impl PresetChoice {
         PresetChoice::Custom,
     ];
 
-    /// `config.dat`'s `gfdm_arrange_preset` value.
+    /// `config.dat`'s `arrange_preset` value.
     pub fn name(self) -> &'static str {
         match self {
             PresetChoice::Auto => "auto",
@@ -106,7 +106,7 @@ pub const THIN_STEPS: [Option<u16>; 6] =
 pub const MAX_SEED: u64 = 9999;
 
 impl ArrangeSetting {
-    /// `config.dat`'s `gfdm_arrange` value: the arrangement (`6k+pitch+...`).
+    /// `config.dat`'s `arrange` value: the arrangement (`6k+pitch+...`).
     pub fn config_value(&self) -> String {
         self.arrange.key()
     }
