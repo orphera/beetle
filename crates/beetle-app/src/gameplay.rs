@@ -129,7 +129,7 @@ pub fn queue_start_gameplay(state: &mut AppState, song: &SongMetadata) {
     let mut job = None;
     let (song, source) = match target {
         Some(Target::Address(address, mode)) => {
-            state.loading_meta = Some(crate::arrange::spawn_metadata(address.clone()));
+            state.loading_meta = Some(crate::arrange::spawn_metadata(address.clone(), song));
             arranged = crate::arrange::provisional(song, address, mode);
             (&arranged, arranged.clone())
         }

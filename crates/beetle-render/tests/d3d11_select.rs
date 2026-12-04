@@ -114,6 +114,7 @@ fn library() -> Vec<SongMetadata> {
                 }
             };
             SongMetadata {
+                difficulty_names: Default::default(),
                 id: beetle_core::ChartId::synthetic(i as u64 + 1),
                 md5: [0; 16],
                 ln_count: 0,

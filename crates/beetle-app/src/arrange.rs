@@ -303,13 +303,19 @@ pub fn provisional(song: &SongMetadata, address: String, mode: PlayMode) -> Song
 }
 
 /// Reads the chart at `address` on a worker thread and sends its metadata
-/// (`None` when it does not read).
-pub fn spawn_metadata(address: String) -> Receiver<Option<SongMetadata>> {
+/// (`None` when it does not read). It keeps `of`'s difficulty names, which
+/// the source gives with its listing, not in the chart text.
+pub fn spawn_metadata(address: String, of: &SongMetadata) -> Receiver<Option<SongMetadata>> {
     let (tx, rx) = channel();
+    let names = of.difficulty_names;
     std::thread::spawn(move || {
         let meta = crate::loader::read_chart_bytes(&address)
             .ok()
-            .and_then(|bytes| SongMetadata::from_bytes(&address, &bytes));
+            .and_then(|bytes| SongMetadata::from_bytes(&address, &bytes))
+            .map(|meta| SongMetadata {
+                difficulty_names: names,
+                ..meta
+            });
         let _ = tx.send(meta);
     });
     rx

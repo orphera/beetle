@@ -96,7 +96,8 @@ pub fn pump(state: &mut AppState, scroll: f32, visible: usize) {
             small_title,
             artist,
             genre,
-            song_names.popn,
+            song_names.banner,
+            song_names.row_title,
         );
     }
 }
@@ -119,7 +120,8 @@ pub fn for_play(state: &mut AppState, id: ChartId) -> Option<WordRegions> {
             song_names.small_title.as_ref().map(word),
             song_names.artist.as_ref().map(word),
             song_names.genre.as_ref().map(word),
-            song_names.popn,
+            song_names.banner,
+            song_names.row_title,
         );
     }
     ui.words.get(id)

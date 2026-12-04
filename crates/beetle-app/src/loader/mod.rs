@@ -690,6 +690,7 @@ mod tests {
         }
 
         let meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(12345),
             md5: [0; 16],
             ln_count: 0,
@@ -813,6 +814,7 @@ mod tests {
 
         // 5. Test Turbo loading via load_chart_and_audio
         let meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(99999),
             md5: [0; 16],
             ln_count: 0,
@@ -878,6 +880,7 @@ mod tests {
         fs::write(&classic_pkg_path, classic_pkg_bytes).unwrap();
 
         let classic_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(88888),
             md5: [0; 16],
             ln_count: 0,
@@ -983,6 +986,7 @@ mod tests {
 
         // 5. Test Turbo loading via load_chart_and_audio
         let meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(88888),
             md5: [0; 16],
             ln_count: 0,
@@ -1135,6 +1139,7 @@ mod tests {
 
         // 3. Measure Loading Time: Classic vs Turbo
         let classic_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(10001),
             md5: [0; 16],
             ln_count: 0,
@@ -1158,6 +1163,7 @@ mod tests {
         };
 
         let turbo_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(10002),
             md5: [0; 16],
             ln_count: 0,
@@ -1278,6 +1284,7 @@ mod tests {
         fs::write(&bga_bmsp, out.bga_package.unwrap()).unwrap();
 
         let song_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(77777),
             md5: [0; 16],
             ln_count: 0,
@@ -1407,6 +1414,7 @@ mod tests {
         fs::write(&out_bmsp, &out.base_package).unwrap();
 
         let song_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(88888),
             md5: [0; 16],
             ln_count: 0,
@@ -1468,6 +1476,7 @@ mod tests {
         }
 
         let song_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(11111),
             md5: [0; 16],
             ln_count: 0,
@@ -1512,6 +1521,7 @@ mod tests {
         }
 
         let song_meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(22222),
             md5: [0; 16],
             ln_count: 0,

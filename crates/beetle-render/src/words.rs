@@ -40,8 +40,11 @@ pub struct WordRegions {
     pub small_title: Option<AtlasRegion>,
     pub artist: Option<AtlasRegion>,
     pub genre: Option<AtlasRegion>,
-    /// The disc is pop'n music: its picture is a banner bar.
-    pub popn: bool,
+    /// `title` is a banner bar (pop'n music), drawn above the detail
+    /// panel's text (`source_api::SongNames::banner`).
+    pub banner: bool,
+    /// The list rows draw `title` when there is no `small_title`.
+    pub row_title: bool,
 }
 
 /// Slot bookkeeping for the word pictures.
@@ -85,7 +88,8 @@ impl WordAtlas {
         small_title: Option<Word>,
         artist: Option<Word>,
         genre: Option<Word>,
-        popn: bool,
+        banner: bool,
+        row_title: bool,
     ) -> bool {
         let Some(base) = self.base else {
             return false;
@@ -127,7 +131,8 @@ impl WordAtlas {
                     small_title: small_region,
                     artist: artist_region,
                     genre: genre_region,
-                    popn,
+                    banner,
+                    row_title,
                 },
             ),
         );

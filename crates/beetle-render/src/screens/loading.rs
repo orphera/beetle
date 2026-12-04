@@ -307,6 +307,7 @@ mod tests {
     fn every_frame_is_one_batch() {
         let vp = Viewport::new(1280, 720);
         let song = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(1),
             md5: [0; 16],
             ln_count: 0,
@@ -354,6 +355,7 @@ mod tests {
     fn a_settled_backdrop_adds_one_picture_and_one_scrim_to_the_batch() {
         let vp = Viewport::new(1280, 720);
         let song = SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(3),
             md5: [0; 16],
             ln_count: 0,

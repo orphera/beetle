@@ -83,6 +83,20 @@ pub struct ListedChart {
     pub song_id: u32,
     /// The chart as BMS text: its identity, and what the song list reads.
     pub bms: String,
+    /// What the game calls the chart's difficulty slots (`#DIFFICULTY`).
+    pub difficulties: Difficulties,
+}
+
+/// The names a game gives the difficulty slots 1 to 5 (`#DIFFICULTY`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Difficulties {
+    /// BEGINNER, NORMAL, HYPER, ANOTHER, INSANE (beatmania IIDX, BMS).
+    #[default]
+    Iidx,
+    /// EASY, NORMAL, HYPER, EX in slots 1 to 4 (pop'n music).
+    Popn,
+    /// BASIC, ADVANCED, EXTREME in slots 2 to 4 (GuitarFreaks & DrumMania).
+    Gfdm,
 }
 
 /// One chart, open to be played.
@@ -211,8 +225,12 @@ pub struct SongNames {
     pub artist: Option<Mask>,
     /// The genre picture (IIDX), where the source has one.
     pub genre: Option<Mask>,
-    /// Whether the game is pop'n music (its picture is a banner bar).
-    pub popn: bool,
+    /// Whether `title` is a banner bar (pop'n music), drawn above the
+    /// detail panel's text, not in place of it.
+    pub banner: bool,
+    /// Whether the list rows draw `title` when there is no `small_title`;
+    /// else they draw the text title.
+    pub row_title: bool,
 }
 
 /// A source's courses.

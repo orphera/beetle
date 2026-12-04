@@ -93,6 +93,9 @@ pub struct SongMetadata {
     /// 5 INSANE. `None` when the chart does not say. Other games name the
     /// slots their own way (`difficulty_names`).
     pub difficulty: Option<u32>,
+    /// What the chart's game calls its difficulty slots: IIDX's for a BMS
+    /// chart, the source's own for a chart a reader plugin lists.
+    pub difficulty_names: crate::DifficultyNames,
 }
 
 impl SongMetadata {
@@ -118,9 +121,9 @@ impl SongMetadata {
         }
     }
 
-    /// What the song's game calls its difficulties (`DifficultyNames::of`).
+    /// What the song's game calls its difficulties.
     pub fn difficulty_names(&self) -> crate::DifficultyNames {
-        crate::DifficultyNames::of(&self.file_path, self.play_mode)
+        self.difficulty_names
     }
 
     /// Extracts metadata from a chart file's raw bytes. The identity is taken
@@ -161,6 +164,7 @@ impl SongMetadata {
         };
 
         let meta = Self {
+            difficulty_names: Default::default(),
             id,
             md5,
             legacy_hash,
@@ -225,7 +229,7 @@ impl SongMetadata {
     /// Writes the song as a map of its fields (see `msgpack`). Fields that
     /// can be missing are written as nil, so every song has the same keys.
     pub fn write_msgpack(&self, w: &mut Writer) {
-        w.map(17);
+        w.map(18);
         w.str("path");
         w.str(&self.file_path);
         w.str("title");
@@ -254,6 +258,8 @@ impl SongMetadata {
         w.str(self.play_mode.as_str());
         w.str("diff");
         w.opt_uint(self.difficulty.map(u64::from));
+        w.str("dnames");
+        w.uint(u64::from(self.difficulty_names.number()));
         w.str("id");
         w.bin(self.id.as_bytes());
         w.str("md5");
@@ -302,6 +308,7 @@ impl SongMetadata {
             ln_mode: opt("lnmode"),
             play_mode,
             difficulty: opt("diff"),
+            difficulty_names: crate::DifficultyNames::from_number(num("dnames").unwrap_or(0)),
         })
     }
 }
@@ -365,7 +372,7 @@ pub const SONGS_CACHE_FILE: &str = "songs.cache";
 /// `format` and `version` of a song list cache. A cache of any other
 /// version is not trusted: the app rescans and rewrites it.
 const SONG_CACHE_FORMAT: &str = "beetle-songs";
-const SONG_CACHE_VERSION: u64 = 13;
+const SONG_CACHE_VERSION: u64 = 14;
 
 /// The song each chart belongs to, by chart id: charts with the same number
 /// are one song (see `bms_package_manager::grouping`). Numbers mean nothing
@@ -531,6 +538,7 @@ mod tests {
     #[test]
     fn song_metadata_round_trips() {
         let meta = SongMetadata {
+            difficulty_names: Default::default(),
             id: ChartId::synthetic(0x123456789abcdef0),
             md5: [0; 16],
             ln_count: 0,
@@ -563,6 +571,7 @@ mod tests {
     fn test_sort_songs_by_level() {
         let mut songs = vec![
             SongMetadata {
+                difficulty_names: Default::default(),
                 id: ChartId::synthetic(1),
                 md5: [0; 16],
                 ln_count: 0,
@@ -582,6 +591,7 @@ mod tests {
                 difficulty: None,
             },
             SongMetadata {
+                difficulty_names: Default::default(),
                 id: ChartId::synthetic(2),
                 md5: [0; 16],
                 ln_count: 0,

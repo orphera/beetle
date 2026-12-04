@@ -33,13 +33,20 @@ pub enum DifficultyNames {
 }
 
 impl DifficultyNames {
-    /// The names of the chart at `file_path` that plays as `mode`: a disc
-    /// chart of GuitarFreaks & DrumMania (`gfdm/...`) or pop'n music (nine
-    /// buttons) has its game's names.
-    pub fn of(file_path: &str, mode: PlayMode) -> Self {
-        match crate::SongAddress::parse(file_path) {
-            crate::SongAddress::Disc { chart, .. } if chart.starts_with("gfdm/") => Self::Gfdm,
-            crate::SongAddress::Disc { .. } if mode == PlayMode::Keys9 => Self::Popn,
+    /// The number a song list cache stores (`SongMetadata::write_msgpack`).
+    pub fn number(self) -> u32 {
+        match self {
+            Self::Iidx => 0,
+            Self::Popn => 1,
+            Self::Gfdm => 2,
+        }
+    }
+
+    /// The names stored as `number`; IIDX's for any other.
+    pub fn from_number(n: u32) -> Self {
+        match n {
+            1 => Self::Popn,
+            2 => Self::Gfdm,
             _ => Self::Iidx,
         }
     }
@@ -1369,18 +1376,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_disc_chart_names_its_difficulties_as_its_game_does() {
+    fn each_game_names_its_difficulty_slots_and_keeps_its_number() {
         use DifficultyNames::*;
-        let of = DifficultyNames::of;
-        assert_eq!(of("disc:D:/gfdm.iso::gfdm/404/gf3", PlayMode::Keys4), Gfdm);
-        assert_eq!(
-            of("disc:D:/gfdm.iso::gfdm/404/dm1@8k+auto", PlayMode::Keys8),
-            Gfdm
-        );
-        assert_eq!(of("disc:E:::012/sp_hyper", PlayMode::Keys9), Popn);
-        assert_eq!(of("disc:E:::012/sp_hyper", PlayMode::Keys7), Iidx);
-        // A pop'n chart in a folder is a BMS chart like any other.
-        assert_eq!(of("D:/BMS/song/a.pms", PlayMode::Keys9), Iidx);
+        for n in [Iidx, Popn, Gfdm] {
+            assert_eq!(DifficultyNames::from_number(n.number()), n);
+        }
         let names = |n: DifficultyNames| (1..=5).map(|d| n.name(d)).collect::<Vec<_>>();
         assert_eq!(
             names(Gfdm),

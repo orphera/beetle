@@ -445,6 +445,7 @@ mod tests {
 
     fn song(chart: &Path) -> SongMetadata {
         SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(1),
             md5: [0; 16],
             ln_count: 0,

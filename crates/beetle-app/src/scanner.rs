@@ -707,7 +707,8 @@ fn read_disc(target: &str) -> Vec<Copy> {
     let mut charts = Vec::new();
     for listed in disc.charts() {
         let address = disc_address(&source, &listed.key);
-        if let Some(meta) = SongMetadata::from_bytes(&address, listed.bms.as_bytes()) {
+        if let Some(mut meta) = SongMetadata::from_bytes(&address, listed.bms.as_bytes()) {
+            meta.difficulty_names = difficulty_names(listed.difficulties);
             charts.push((meta.picture_key(), listed.song_id));
             copies.push(Copy {
                 kind: Kind::Disc,
@@ -722,6 +723,15 @@ fn read_disc(target: &str) -> Vec<Copy> {
     // The rows draw each song's title from the disc's own pictures.
     crate::names::ensure(disc.as_mut(), &source, &charts);
     copies
+}
+
+/// The player's name for a source's difficulty names.
+fn difficulty_names(d: source_api::Difficulties) -> beetle_core::DifficultyNames {
+    match d {
+        source_api::Difficulties::Iidx => beetle_core::DifficultyNames::Iidx,
+        source_api::Difficulties::Popn => beetle_core::DifficultyNames::Popn,
+        source_api::Difficulties::Gfdm => beetle_core::DifficultyNames::Gfdm,
+    }
 }
 
 /// Works out `missing` for every copy of the charts found more than once, on
@@ -1325,6 +1335,10 @@ mod tests {
         };
         let copies = read_disc(&image);
         assert_eq!(copies.len(), 728);
+        // The reader names the difficulties; the player does not guess them.
+        assert!(copies
+            .iter()
+            .all(|c| c.meta.difficulty_names == beetle_core::DifficultyNames::Gfdm));
         let songs: std::collections::HashSet<_> = copies
             .iter()
             .map(|c| c.path.rsplit_once('/').unwrap().0)

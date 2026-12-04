@@ -26,7 +26,7 @@ const MAGIC: &[u8; 4] = b"BNMD";
 /// read as unreadable and their discs are scanned again (`any_unreadable`).
 /// 1: pop'n 9's titles from record 0x3c. 3: after 2, which named 9's songs
 /// by their titles for a while. 4: US beatmania's word-picture sheets.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The names of a disc: its songs by id, and which song each chart entry
 /// (by picture key) is.
@@ -54,7 +54,7 @@ pub fn encode(names: &Names) -> Vec<u8> {
         put_mask(&mut out, song.small_title.as_ref());
         put_mask(&mut out, song.artist.as_ref());
         put_mask(&mut out, song.genre.as_ref());
-        out.push(song.popn as u8);
+        out.push(song.banner as u8 | (song.row_title as u8) << 1);
     }
     out.extend((names.charts.len() as u32).to_le_bytes());
     for (chart, song) in &names.charts {
@@ -88,7 +88,7 @@ pub fn decode(bytes: &[u8]) -> Option<Names> {
         let small_title = take_mask(&mut at)?;
         let artist = take_mask(&mut at)?;
         let genre = take_mask(&mut at)?;
-        let popn = take(&mut at, 1)?[0] != 0;
+        let looks = take(&mut at, 1)?[0];
         names.songs.insert(
             id,
             SongNames {
@@ -96,7 +96,8 @@ pub fn decode(bytes: &[u8]) -> Option<Names> {
                 small_title,
                 artist,
                 genre,
-                popn,
+                banner: looks & 1 != 0,
+                row_title: looks & 2 != 0,
             },
         );
     }
@@ -252,7 +253,8 @@ mod tests {
                 small_title: None,
                 artist: None,
                 genre: None,
-                popn: true,
+                banner: true,
+                row_title: true,
             },
         );
         names.songs.insert(
@@ -262,7 +264,8 @@ mod tests {
                 small_title: Some(mask(3, 1, 7)),
                 artist: Some(mask(1, 2, 9)),
                 genre: None,
-                popn: true,
+                banner: true,
+                row_title: true,
             },
         );
         names.charts.push((ChartId::of_bytes(b"chart"), 3));
@@ -279,7 +282,8 @@ mod tests {
                 small_title: None,
                 artist: None,
                 genre: None,
-                popn: true,
+                banner: true,
+                row_title: true,
             },
         );
         let bytes = encode(&names);

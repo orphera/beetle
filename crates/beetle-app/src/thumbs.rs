@@ -396,6 +396,7 @@ mod tests {
 
     fn song_of(n: u64) -> SongMetadata {
         SongMetadata {
+            difficulty_names: Default::default(),
             id: ChartId::synthetic(n),
             md5: [0; 16],
             ln_count: 0,

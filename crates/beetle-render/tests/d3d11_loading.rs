@@ -16,6 +16,7 @@ const H: u32 = 720;
 fn render(gpu: &mut D3d11Backend, ui: &mut Ui, title: &str, elapsed: f64, name: &str) -> usize {
     let vp = Viewport::new(W, H);
     let song = SongMetadata {
+        difficulty_names: Default::default(),
         id: beetle_core::ChartId::synthetic(1),
         md5: [0; 16],
         ln_count: 0,

@@ -1165,7 +1165,7 @@ fn song_row(
         tx,
         text_w,
         on,
-        words.and_then(|w| list_word(w, song)),
+        words.and_then(|w| list_word(w)),
         s,
     );
     let mode = theme::mode_label(song.play_mode);
@@ -1312,22 +1312,13 @@ fn is_disc_song(song: &SongMetadata) -> bool {
     )
 }
 
-/// The picture a list row shows as its title: the small title, or on pop'n
-/// and GFDM discs the title picture (pop'n's banner). IIDX 3rd to 8th style
-/// draw the row title in a font from the record's text, so their big title
-/// picture is left to the detail panel and the row draws the text title.
-fn list_word(w: WordRegions, song: &SongMetadata) -> Option<AtlasRegion> {
-    w.small_title
-        .or(w.title.filter(|_| w.popn || is_gfdm_song(song)))
-}
-
-/// Whether a song is a GuitarFreaks & DrumMania disc chart, whose list shows
-/// the title picture.
-fn is_gfdm_song(song: &SongMetadata) -> bool {
-    matches!(
-        SongAddress::parse(&song.file_path),
-        SongAddress::Disc { chart, .. } if chart.starts_with("gfdm/")
-    )
+/// The picture a list row shows as its title: the small title, or the
+/// title picture where the source says rows draw it (pop'n's banner, a
+/// GFDM title strip). IIDX 3rd to 8th style draw the row title in a font
+/// from the record's text, so their big title picture is left to the detail
+/// panel and the row draws the text title.
+fn list_word(w: WordRegions) -> Option<AtlasRegion> {
+    w.small_title.or(w.title.filter(|_| w.row_title))
 }
 
 /// The row title: its word picture when one is given and fits `text_w`,
@@ -1521,7 +1512,7 @@ fn group_row(
         tx,
         text_w,
         on,
-        words.and_then(|w| list_word(w, song)),
+        words.and_then(|w| list_word(w)),
         s,
     );
 
@@ -2363,15 +2354,15 @@ fn detail_panel(
     // pop'n is decided by the song's names alone. Deciding it from the loaded
     // banner too changed the title's room while the banner loaded, so the title
     // switched between picture and text.
-    let popn = word.is_some_and(|w| w.popn);
-    let no_art = disc && !popn;
+    let banner = word.is_some_and(|w| w.banner);
+    let no_art = disc && !banner;
     // A pop'n disc shows its banner as a bar above the text; an IIDX disc has
     // no picture, so its text takes the whole panel.
     // pop'n: the banner bar (4.2:1, 48 high) takes the top; the tier row, the
     // title, the artist and the genre stack below it, above the stats.
     // pop'n order from the top: the difficulty row, the banner, the title, the
     // artist, the genre. `dy` moves the title block below the banner.
-    let (bar_h, bar_y, tier_y, dy) = if disc && popn {
+    let (bar_h, bar_y, tier_y, dy) = if disc && banner {
         (48.0 * s, 14.0 * s, 14.0 * s, 8.0 * s)
     } else {
         (0.0, 0.0, 14.0 * s, 0.0)
@@ -2386,7 +2377,7 @@ fn detail_panel(
         bar_h,
     );
     if disc {
-        if popn {
+        if banner {
             if let Some(tex) = f.jacket {
                 c.fill_rect(bar, theme::BG);
                 c.image(tex.id, bar, cover_uv(tex, bar), theme::WHITE);
@@ -2451,7 +2442,7 @@ fn detail_panel(
     } else {
         jacket.right() + 24.0 * s
     };
-    let bar_room = if disc && popn {
+    let bar_room = if disc && banner {
         bar_h * 4.2 + 16.0 * s
     } else {
         0.0
@@ -2482,7 +2473,7 @@ fn detail_panel(
     // jump from text to picture (or back) when the picture loads.
     let title_h = if no_art {
         36.0 * s
-    } else if popn {
+    } else if banner {
         22.0 * s
     } else {
         20.0 * s
@@ -2527,7 +2518,7 @@ fn detail_panel(
     let artist_st = TextStyle::new(
         if no_art {
             20.0
-        } else if popn {
+        } else if banner {
             18.0
         } else {
             14.0
@@ -2536,7 +2527,7 @@ fn detail_panel(
     .color(theme::MUTED);
     let artist_h = if no_art {
         20.0 * s
-    } else if popn {
+    } else if banner {
         18.0 * s
     } else {
         13.0 * s
@@ -2558,12 +2549,12 @@ fn detail_panel(
     let genre_y = y + artist_h + 6.0 * s;
     let genre_word = word
         .and_then(|w| w.genre)
-        .filter(|_| !(disc && popn))
+        .filter(|_| !(disc && banner))
         .map(|r| (r, genre_h * r.w as f32 / r.h as f32))
         .filter(|&(_, w)| w <= iw);
     match genre_word {
         Some((region, w)) => c.sprite(region, Rect::new(ix, genre_y, w, genre_h), theme::MUTED),
-        None if !song.genre.is_empty() && !(disc && popn) => {
+        None if !song.genre.is_empty() && !(disc && banner) => {
             let st = TextStyle::new(genre_h).color(theme::MUTED);
             let genre = t.fit(c, &song.genre, iw, &st).into_owned();
             t.draw(c, &genre, ix, genre_y, &st);
@@ -4440,6 +4431,7 @@ mod tests {
 
     fn song(i: usize) -> SongMetadata {
         SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(i as u64 + 1),
             md5: [0; 16],
             ln_count: 0,
@@ -5182,6 +5174,7 @@ mod jacket_tests {
 
     fn song(i: usize) -> SongMetadata {
         SongMetadata {
+            difficulty_names: Default::default(),
             id: beetle_core::ChartId::synthetic(i as u64 + 1),
             md5: [0; 16],
             ln_count: 0,

@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Raised whenever the calls or their bytes change.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// An answer the DLL made, until `beetle_source_free` drops it.
 #[repr(C)]
@@ -544,6 +544,7 @@ mod tests {
                 key: "k".into(),
                 song_id: 3,
                 bms: "#TITLE x".into(),
+                difficulties: crate::Difficulties::Gfdm,
             }]
         }
         fn names_slug(&self) -> &str {

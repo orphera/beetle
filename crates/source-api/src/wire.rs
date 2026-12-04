@@ -3,8 +3,8 @@
 //! list, a byte (0 or 1) before each `Option`.
 
 use crate::{
-    Course, CourseTable, KeyMode, ListedChart, Mask, NativeChart, Note, Pcm, Rgba, SongNames,
-    SourceError,
+    Course, CourseTable, Difficulties, KeyMode, ListedChart, Mask, NativeChart, Note, Pcm, Rgba,
+    SongNames, SourceError,
 };
 
 /// Writes values.
@@ -186,13 +186,19 @@ macro_rules! fields {
     };
 }
 
-fields!(ListedChart { key, song_id, bms });
+fields!(ListedChart {
+    key,
+    song_id,
+    bms,
+    difficulties
+});
 fields!(SongNames {
     title,
     small_title,
     artist,
     genre,
-    popn
+    banner,
+    row_title
 });
 fields!(CourseTable {
     order,
@@ -311,6 +317,25 @@ impl Wire for KeyMode {
     }
 }
 
+impl Wire for Difficulties {
+    fn put(&self, w: &mut Writer) {
+        let n: u8 = match self {
+            Difficulties::Iidx => 0,
+            Difficulties::Popn => 1,
+            Difficulties::Gfdm => 2,
+        };
+        n.put(w)
+    }
+    fn take(r: &mut Reader) -> Option<Self> {
+        Some(match u8::take(r)? {
+            0 => Difficulties::Iidx,
+            1 => Difficulties::Popn,
+            2 => Difficulties::Gfdm,
+            _ => return None,
+        })
+    }
+}
+
 impl Wire for SourceError {
     fn put(&self, w: &mut Writer) {
         match self {
@@ -386,7 +411,8 @@ mod tests {
             small_title: None,
             artist: None,
             genre: None,
-            popn: true,
+            banner: true,
+            row_title: true,
         };
         assert_eq!(round(&names), names);
         let e = SourceError::NotSupported(Some(("DDR".into(), "SLPM".into())));
