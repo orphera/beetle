@@ -7,5 +7,7 @@ description = "BMS package format (.bmsp) container, manifest, and archive libra
 [dependencies]
 bms-hash = { workspace = true }
 zip = { workspace = true }
+# Only to switch on the backend `zip`'s deflate runs on.
+flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -35,7 +35,10 @@ lewton = "0.10"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+# Deflate through flate2's pure-Rust backend only: the "deflate" feature also
+# pulls zopfli, which writes nothing at the default compression level.
+zip = { version = "2.2", default-features = false, features = ["deflate-flate2", "flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 sevenz-rust2 = { version = "0.27", default-features = false }
 # Pure-Rust TTF/OTF rasterizer, no GPU/shader dependency. Explicit, scoped
 # exception to the "no font libraries" policy in AGENTS.md: renders a small
