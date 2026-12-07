@@ -170,6 +170,16 @@ pub struct AppState {
     pub play_options: PlayOptions,
     pub is_auto_play: bool,
     pub is_replay_playback: bool,
+    /// The arrangement a replay of an arranged chart opens the chart by.
+    pub replay_arrange: Option<String>,
+    /// The original chart and arrangement key of the arranged chart being
+    /// played, for `arranged.dat` (`arranged_records`).
+    pub active_arrange: Option<(ChartId, String)>,
+    /// Which arranged chart each original chart and arrangement made.
+    pub arranged_index: crate::arranged_records::ArrangedIndex,
+    /// The arranged charts' records under the original charts' ids, for the
+    /// arrangement key they were made for; cleared when a play is recorded.
+    pub arranged_scores: Option<(String, ScoreStore)>,
     pub is_gameplay_paused: bool,
     /// Whether the mouse cursor is hidden over the window (`sync_cursor`).
     pub cursor_hidden: bool,
@@ -1101,6 +1111,38 @@ pub fn resolve_bga_id(
     poor.into_iter()
         .chain(current_bga_bmp)
         .find(|&id| available(id))
+}
+
+impl AppState {
+    /// The chart whose record and replay the song list shows for `song`, and
+    /// the arrangement it was made by: with the arrangement on, the arranged
+    /// chart, `None` when it was never played.
+    pub fn shown_chart(
+        &self,
+        song: &SongMetadata,
+    ) -> Option<(ChartId, Option<LnRule>, Option<String>)> {
+        let option = self.ln_option();
+        if self.arrange.target(song).is_none() {
+            return Some((song.id, song.score_rule(option), None));
+        }
+        let key = self.arrange.effective().key();
+        let a = self.arranged_index.get(song.id, &key)?;
+        Some((a.id, a.rule(song, option), Some(key)))
+    }
+
+    /// Makes the arranged charts' records for the arrangement the option
+    /// has now, when the key or the records changed; the song list shows
+    /// them in place of `score_store` while the option is on.
+    pub fn refresh_shown_scores(&mut self) {
+        if !self.arrange.on {
+            return;
+        }
+        let key = self.arrange.effective().key();
+        if self.arranged_scores.as_ref().is_none_or(|(k, _)| *k != key) {
+            let view = self.arranged_index.records(&key, &self.score_store);
+            self.arranged_scores = Some((key, view));
+        }
+    }
 }
 
 /// Where a chart's replay is kept.

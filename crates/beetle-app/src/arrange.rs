@@ -247,19 +247,34 @@ impl ArrangeSetting {
         if !self.on {
             return None;
         }
-        let mode = crate::arrange_chart::arranged_mode(self.arrange.lanes);
-        if let SongAddress::Disc { image, chart } = SongAddress::parse(&song.file_path) {
-            if let Some(reader) = reader_for(image) {
-                if reader.is_arranged(chart) {
-                    return None;
-                }
-                if let Some(key) = reader.arranged_key(chart, &self.effective().key()) {
-                    return Some(Target::Address(disc_address(image, &key), mode));
-                }
+        target_as(song, self.effective(), reader_for)
+    }
+}
+
+/// How `song`'s chart opens arranged by `arrange`, whether the option is on
+/// or not (a replay of an arranged chart): `None` when the chart is already
+/// an arranged one.
+pub fn target_by(song: &SongMetadata, arrange: Arrange) -> Option<Target> {
+    target_as(song, arrange, crate::sources::reader_for)
+}
+
+fn target_as(
+    song: &SongMetadata,
+    arrange: Arrange,
+    reader_for: impl Fn(&str) -> Option<&'static dyn SourceReader>,
+) -> Option<Target> {
+    let mode = crate::arrange_chart::arranged_mode(arrange.lanes);
+    if let SongAddress::Disc { image, chart } = SongAddress::parse(&song.file_path) {
+        if let Some(reader) = reader_for(image) {
+            if reader.is_arranged(chart) {
+                return None;
+            }
+            if let Some(key) = reader.arranged_key(chart, &arrange.key()) {
+                return Some(Target::Address(disc_address(image, &key), mode));
             }
         }
-        Some(Target::Loaded(self.effective(), mode))
     }
+    Some(Target::Loaded(arrange, mode))
 }
 
 /// Whether `address` is a chart its reader arranged (a GFDM disc chart with

@@ -697,6 +697,7 @@ pub fn start_selected(state: &mut AppState) {
         play_ui(state, UiSound::Confirm);
         state.preview.duck();
         state.is_replay_playback = false;
+        state.replay_arrange = None;
         queue_start_gameplay(state, &song);
     }
 }
@@ -704,13 +705,17 @@ pub fn start_selected(state: &mut AppState) {
 /// Plays the highlighted song's saved replay (R), if it has one.
 pub fn start_replay(state: &mut AppState) {
     if let Some(song) = state.current_selected_song().cloned() {
-        let path_str = replay_path(song.id, song.score_rule(state.ln_option()));
-        if let Ok(rep_bytes) = fs::read(&path_str) {
+        // With the arrangement on, the arranged chart's replay.
+        let Some((id, rule, arrange)) = state.shown_chart(&song) else {
+            return;
+        };
+        if let Ok(rep_bytes) = fs::read(replay_path(id, rule)) {
             if let Some(replay) = ReplayData::from_bytes(&rep_bytes) {
                 play_ui(state, UiSound::Confirm);
                 state.preview.duck();
                 state.is_replay_playback = true;
                 state.playback_replay = Some(replay);
+                state.replay_arrange = arrange;
                 state.playback_cursor = 0;
                 queue_start_gameplay(state, &song);
             }

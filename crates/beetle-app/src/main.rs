@@ -2,6 +2,7 @@
 
 mod arrange;
 mod arrange_chart;
+mod arranged_records;
 mod boot_progress;
 mod calibration;
 mod config;
@@ -308,6 +309,10 @@ impl ApplicationHandler for BeetleApp {
             pause_selected_option: 0,
             current_replay: None,
             playback_replay: None,
+            replay_arrange: None,
+            active_arrange: None,
+            arranged_index: arranged_records::ArrangedIndex::load(),
+            arranged_scores: None,
             playback_cursor: 0,
             start_measure: 0,
             stage_image_cache: std::collections::HashMap::new(),
@@ -553,15 +558,41 @@ impl ApplicationHandler for BeetleApp {
                     match rx.try_recv() {
                         Ok(Some(meta)) => {
                             state.loading_meta = None;
-                            // An arranged chart has its own id but is the
-                            // same song: it keeps the original's stage art.
-                            let old_key = state.loading_song.as_ref().map(|s| s.picture_key());
-                            if let Some(old_key) = old_key.filter(|k| *k != meta.picture_key()) {
-                                if let Some(pic) = state.stage_image_cache.get(&old_key).cloned() {
-                                    state.stage_image_cache.insert(meta.picture_key(), pic);
+                            // A replay of an arranged chart plays only the
+                            // chart it was recorded on: the arranger's rules
+                            // may have changed since.
+                            let recorded = state
+                                .playback_replay
+                                .as_ref()
+                                .filter(|_| {
+                                    state.is_replay_playback && state.replay_arrange.is_some()
+                                })
+                                .map(|r| r.chart);
+                            if recorded.is_some_and(|c| c != beetle_core::ChartKey::Id(meta.id)) {
+                                state.loading_receiver = None;
+                                state.loaded_song = None;
+                                state.loading_song = None;
+                                transition::show_toast(
+                                    state,
+                                    ToastKind::Error,
+                                    beetle_render::strings::REPLAY_ARRANGE_CHANGED(),
+                                );
+                                state.screen = AppScreen::SongSelect;
+                                state.window.request_redraw();
+                            } else {
+                                // An arranged chart has its own id but is the
+                                // same song: it keeps the original's stage art.
+                                let old_key = state.loading_song.as_ref().map(|s| s.picture_key());
+                                if let Some(old_key) = old_key.filter(|k| *k != meta.picture_key())
+                                {
+                                    if let Some(pic) =
+                                        state.stage_image_cache.get(&old_key).cloned()
+                                    {
+                                        state.stage_image_cache.insert(meta.picture_key(), pic);
+                                    }
                                 }
+                                state.loading_song = Some(meta);
                             }
-                            state.loading_song = Some(meta);
                         }
                         Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             state.loading_meta = None;

@@ -556,11 +556,13 @@ fn option_lines(state: &AppState, table: &'static [OptionDesc]) -> Vec<OptionLin
 
 /// Song select plus its option / quit modals.
 pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
+    state.refresh_shown_scores();
     let selected_id = state.current_selected_song().map(|s| s.picture_key());
     let ln_option = state.ln_option();
     let has_replay = state
         .current_selected_song()
-        .is_some_and(|s| Path::new(&replay_path(s.id, s.score_rule(ln_option))).exists());
+        .and_then(|s| state.shown_chart(s))
+        .is_some_and(|(id, rule, _)| Path::new(&replay_path(id, rule)).exists());
     let mut chips = option_chips(state, state.current_selected_song());
     // Speed, lane order, arrangement and gauge lead the row; the mouse steps them.
     chips.insert(
@@ -703,7 +705,10 @@ pub fn song_select(state: &mut AppState, size: PhysicalSize<u32>) {
             selected: state.selected_entry,
             motion,
             library_empty: crate::folders::is_first_run(&state.songs),
-            scores: &state.score_store,
+            scores: match &state.arranged_scores {
+                Some((_, view)) if state.arrange.on => view,
+                _ => &state.score_store,
+            },
             tables: &state.tables,
             ln_option,
             crumbs: &crumbs,

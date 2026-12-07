@@ -120,9 +120,23 @@ pub fn queue_start_gameplay(state: &mut AppState, song: &SongMetadata) {
     // address; any other is arranged by the loader once it is parsed. A
     // course plays its charts as listed, a replay the chart it recorded.
     use crate::arrange::Target;
-    let target = (state.course.is_none() && !state.is_replay_playback)
-        .then(|| state.arrange.target(song))
-        .flatten();
+    // A replay of an arranged chart opens it arranged as it was recorded.
+    let (target, key) = if state.course.is_some() {
+        (None, None)
+    } else if state.is_replay_playback {
+        let arrange = state
+            .replay_arrange
+            .as_deref()
+            .and_then(chart_arrange::Arrange::parse);
+        match arrange {
+            Some(a) => (crate::arrange::target_by(song, a), Some(a.key())),
+            None => (None, None),
+        }
+    } else {
+        let target = state.arrange.target(song);
+        (target, Some(state.arrange.effective().key()))
+    };
+    state.active_arrange = target.as_ref().zip(key).map(|(_, k)| (song.id, k));
     state.loading_meta = None;
     let arranged;
     // The chart the loader reads, and the arrangement it lays it out by.
@@ -611,6 +625,18 @@ fn record_play(state: &mut AppState) {
         let update = state.score_store.update(play);
         state.score_update = update;
         save_scores(&state.score_store);
+        // The song list finds an arranged chart's records through the
+        // original chart and the arrangement (`arranged_records`).
+        if let Some((original, key)) = &state.active_arrange {
+            let arranged = crate::arranged_records::Arranged {
+                id: state.active_chart_id,
+                has_ln: state.active_ln.is_some(),
+            };
+            if state.arranged_index.record(*original, key, arranged) {
+                state.arranged_index.save();
+            }
+        }
+        state.arranged_scores = None;
 
         // The replay on disk is the one that set the best EX score; a play
         // that only raised the lamp or combo must not replace it.

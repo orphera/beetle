@@ -352,6 +352,10 @@ table! {
         ko "리플레이",
         en "Replay",
         ja "リプレイ";
+    pub REPLAY_ARRANGE_CHANGED =
+        ko "편곡 규칙이 바뀌어 이 리플레이를 재생할 수 없습니다",
+        en "The arrangement rules changed: this replay cannot play",
+        ja "編曲のルールが変わったため、このリプレイは再生できません";
     pub AUTO_PLAY =
         ko "자동 플레이",
         en "Auto Play",
