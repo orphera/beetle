@@ -438,8 +438,12 @@ pub(crate) fn arrange(
     kind: Source,
     jack_ms: f64,
     groups: &[Group],
+    fixed: Option<&[Vec<Option<u8>>]>,
 ) -> Vec<Vec<Option<u8>>> {
     let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
+    // Notes whose lane is decided already (the trigger layer's plan): kept,
+    // and the rest laid around them; no triggers of its own then.
+    let fixed_at = |gi: usize, i: usize| fixed.and_then(|f| f[gi][i]);
     let mut out: Vec<Vec<Option<u8>>> = groups.iter().map(|g| vec![None; g.notes.len()]).collect();
     let inner: Vec<u8> = if n == 8 {
         (1..7).collect()
@@ -459,7 +463,7 @@ pub(crate) fn arrange(
     let own: Vec<usize> = (0..groups.len())
         .filter(|&g| groups[g].notes.first().is_some_and(|n| n.from.is_none()))
         .collect();
-    let mut triggers = if n == 8 {
+    let mut triggers = if n == 8 && fixed.is_none() {
         pick_triggers(kind, groups, &own, &mut lay.rng)
     } else {
         vec![None; groups.len()]
@@ -480,7 +484,7 @@ pub(crate) fn arrange(
         for &gi in chunk {
             let g = &groups[gi];
             for (i, note) in g.notes.iter().enumerate() {
-                if triggers[gi].is_some_and(|t| t.0 == i) {
+                if triggers[gi].is_some_and(|t| t.0 == i) || fixed_at(gi, i).is_some() {
                     continue;
                 }
                 items.push(Item {
@@ -622,25 +626,47 @@ pub(crate) fn arrange(
         // 4. The rules: group by group.
         let mut got: Vec<Option<u8>> = vec![None; items.len()];
         let mut s = 0;
-        while s < items.len() {
-            let gi = items[s].g;
+        for &gi in chunk {
             let mut t = s;
             while t < items.len() && items[t].g == gi {
                 t += 1;
             }
             let g = &groups[gi];
             let mut taken: u16 = 0;
-            let mut trig_lane = None;
+            // 8K: the keys beside a trigger in this group, which may not
+            // all be taken (an outer lane with all three beside it hides).
+            let mut hide: Vec<u16> = Vec::new();
+            let side_of = |tl: u8| -> u16 {
+                if tl == 0 {
+                    0b1110
+                } else {
+                    0b0111_0000
+                }
+            };
             if let Some((ti, l)) = triggers[gi] {
                 out[gi][ti] = Some(l);
                 taken |= 1 << l;
-                trig_lane = Some(l);
+                hide.push(side_of(l));
             }
             // 따닥이: the hand of the group just before, if very quick.
             let quick_hand = (0..n)
                 .filter(|&l| g.ms - lay.last[l] < DDADAK_MS && g.ms > lay.last[l])
                 .map(|l| lay.hand(l as u8))
                 .next();
+            for (i, (slot, note)) in out[gi].iter_mut().zip(&g.notes).enumerate() {
+                if let Some(l) = fixed_at(gi, i) {
+                    *slot = Some(l);
+                    taken |= 1 << l;
+                    if n == 8 && (l == 0 || l == 7) {
+                        hide.push(side_of(l));
+                    } else {
+                        lay.last[l as usize] = g.ms;
+                        if note.hold_ms > 0 {
+                            lay.held[l as usize] = g.ms + note.hold_ms as i64;
+                        }
+                    }
+                }
+            }
             for j in s..t {
                 let mut w = want[j].unwrap_or(lay.inner[0]);
                 if t - s == 1 && quick_hand == Some(lay.hand(w)) {
@@ -648,12 +674,8 @@ pub(crate) fn arrange(
                     w = (n - 1 - w as usize) as u8;
                 }
                 if let Some(l) = lay.nearest(w, g.ms, taken) {
-                    // 8K: an outer lane with all three keys beside it hides.
-                    if let Some(tl) = trig_lane {
-                        let side: u16 = if tl == 0 { 0b1110 } else { 0b0111_0000 };
-                        if (taken | 1 << l) & side == side {
-                            continue;
-                        }
+                    if hide.iter().any(|&side| (taken | 1 << l) & side == side) {
+                        continue;
                     }
                     taken |= 1 << l;
                     got[j] = Some(l);

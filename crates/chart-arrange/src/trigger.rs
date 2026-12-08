@@ -365,9 +365,8 @@ fn move_in(lanes: &mut [Option<u8>], k: usize, toward: u8) {
 /// Phrases with no voice keep no trigger: their notes on the outer lanes
 /// move in (or, with no lane free, play by themselves).
 pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
-    let mut found = Vec::new();
-    let mut last = RIGHT;
-    for ph in voices(kind, groups) {
+    let phrases = voices(kind, groups);
+    for ph in &phrases {
         for &gi in &ph.groups {
             for k in 0..lanes[gi].len() {
                 match lanes[gi][k] {
@@ -377,8 +376,80 @@ pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
                 }
             }
         }
+    }
+    walk(kind, groups, &phrases, |gi, k, side, trill| {
+        place(&groups[gi], &mut lanes[gi], k, side, trill)
+    });
+    lend_to_runs(groups, lanes);
+}
+
+/// The trigger layer decided before the main lanes are (B54 T4, with
+/// `voc`): for each group, the lane of each note the layer takes (the
+/// voice's note on its trigger, and the note that goes with it: the other
+/// trigger on a bar's first beat, the stair or other-hand lane in a trill),
+/// `None` for the notes left to the main-lane arrangement. Laid after the
+/// layer (`lay`) the trigger notes pull notes out of the main lanes' figures
+/// and scatter them (B55 M3: scattered streams 12% of main groups on IIDX
+/// `pat+voc`, 23% with `tl`).
+pub fn plan(kind: Source, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
+    let phrases = voices(kind, groups);
+    let mut fixed: Vec<Vec<Option<u8>>> =
+        groups.iter().map(|g| vec![None; g.notes.len()]).collect();
+    walk(kind, groups, &phrases, |gi, k, side, trill| {
+        plan_one(&groups[gi], &mut fixed[gi], k, side, trill)
+    });
+    fixed
+}
+
+/// `place` for a plan: note `k` to the trigger `side`, and its partner (on
+/// the side's hand by pitch: the lowest note for the left, the highest for
+/// the right) where `place` would put it.
+fn plan_one(
+    g: &Group,
+    fixed: &mut [Option<u8>],
+    k: usize,
+    side: u8,
+    trill: Option<(Style, usize)>,
+) {
+    fixed[k] = Some(side);
+    let pitch = |q: usize| g.notes[q].origin as i32 * if side == LEFT { -1 } else { 1 };
+    let Some(p) = (0..fixed.len())
+        .filter(|&q| fixed[q].is_none())
+        .max_by_key(|&q| (pitch(q), std::cmp::Reverse(q)))
+    else {
+        return;
+    };
+    fixed[p] = if g.slot == 0 {
+        Some(other(side))
+    } else {
+        match trill {
+            Some((Style::SameHand, n)) => Some(hand(side)[STAIR[n % STAIR.len()]]),
+            Some((Style::OtherHand, n)) => Some(hand(other(side))[2 - n % 2]),
+            _ => None,
+        }
+    };
+}
+
+/// Walks the phrases' voice hits in time: for each, its group, the voice's
+/// note there, its trigger side and (in a trill) the trill's style and how
+/// many hits this side has had in it.
+///
+/// - Voice hits within `STREAM_BEATS` of each other are a stream. Three or
+///   more within `TRILL_BEATS` are a trigger trill. A slower stream whose
+///   gaps other groups of the phrase can fill (`fill`) is filled into a
+///   trill of `FILL_MIN` hits or more; otherwise it goes in pairs, `L L R R`.
+/// - Each stream starts on the side the last trigger was not on.
+fn walk(
+    kind: Source,
+    groups: &[Group],
+    phrases: &[Phrase],
+    mut put: impl FnMut(usize, usize, u8, Option<(Style, usize)>),
+) {
+    let mut found = Vec::new();
+    let mut last = RIGHT;
+    for ph in phrases {
         let Some(v) = &ph.voice else { continue };
-        let st = style(rhythm(groups, &ph, v));
+        let st = style(rhythm(groups, ph, v));
         // Each hit's group and the voice's note in it.
         let hits: Vec<(usize, usize)> = v
             .groups
@@ -422,20 +493,13 @@ pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
                     last
                 };
                 let n = &mut steps[(side == RIGHT) as usize];
-                place(
-                    &groups[gi],
-                    &mut lanes[gi],
-                    k,
-                    side,
-                    if trill { Some((st, *n)) } else { None },
-                );
+                put(gi, k, side, if trill { Some((st, *n)) } else { None });
                 *n += 1;
                 last = side;
             }
             i = j + 1;
         }
     }
-    lend_to_runs(groups, lanes);
 }
 
 /// Two groups this close (beats) are a sixteenth apart or less.
@@ -508,7 +572,7 @@ fn one_hand(lanes: &[Option<u8>]) -> Option<u8> {
 /// run each group with two notes or more on its hand lends the one on the
 /// outermost lane to that hand's trigger. A group with one note keeps it:
 /// a trigger needs a note of its own (not yet: B54 T3).
-fn lend_to_runs(groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
+pub(crate) fn lend_to_runs(groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
     let own: Vec<usize> = (0..groups.len())
         .filter(|&i| !groups[i].borrowed() && lanes[i].iter().any(|l| l.is_some()))
         .collect();
@@ -1097,5 +1161,60 @@ mod tests {
         let mut again = plain.clone();
         lay(Source::Keys { lanes: 8 }, &groups, &mut again);
         assert_eq!(again, layered);
+    }
+
+    #[test]
+    fn the_plan_takes_the_same_notes_the_layer_does() {
+        // The plan puts the voice on the triggers where the layer would, and
+        // fixes nothing else on the outer lanes.
+        let groups = trill_chart();
+        let mut lanes = base(&groups);
+        lay(Source::Keys { lanes: 8 }, &groups, &mut lanes);
+        let fixed = plan(Source::Keys { lanes: 8 }, &groups);
+        for ((g, l), f) in groups.iter().zip(&lanes).zip(&fixed) {
+            for (k, n) in g.notes.iter().enumerate() {
+                if n.key == 9 {
+                    assert_eq!(f[k], l[k], "the voice's trigger");
+                } else {
+                    assert!(
+                        f[k].is_none_or(|x| (1..=6).contains(&x)) || g.slot == 0,
+                        "{f:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_voc_the_main_lanes_are_laid_around_the_plan() {
+        let groups = trill_chart();
+        let a = crate::Arrange::parse("8k+pat+tl+voc+s3").unwrap();
+        let out = crate::arrange(&a, Source::Keys { lanes: 8 }, 120, &groups);
+        let fixed = plan(Source::Keys { lanes: 8 }, &groups);
+        let mut last = [i64::MIN / 4; 8];
+        for ((g, l), f) in groups.iter().zip(&out).zip(&fixed) {
+            let on: Vec<u8> = l.iter().flatten().copied().collect();
+            let mut d = on.clone();
+            d.sort_unstable();
+            d.dedup();
+            assert_eq!(d.len(), on.len(), "{l:?}");
+            for (k, n) in g.notes.iter().enumerate() {
+                if n.key == 9 {
+                    assert_eq!(l[k], f[k], "the voice stays on its trigger");
+                } else if f[k].is_none() {
+                    // The rest only on the main lanes (or lent to a run's trigger).
+                    assert!(l[k].is_none_or(|x| (1..=6).contains(&x)) || g.notes.len() > 1);
+                }
+            }
+            // No main lane hit again within 120 ms but by the plan's stairs.
+            for (k, x) in l.iter().enumerate() {
+                if let Some(x) = *x {
+                    if (1..=6).contains(&x) && f[k].is_none() {
+                        assert!(g.ms - last[x as usize] >= 120 || f.contains(&Some(x)));
+                    }
+                    last[x as usize] = g.ms;
+                }
+            }
+        }
     }
 }
