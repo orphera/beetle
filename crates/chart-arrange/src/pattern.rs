@@ -99,6 +99,23 @@ struct Lay {
     rng: SplitMix64,
     /// `voc`: figures of the vocabulary for busy chunks.
     voc: bool,
+    /// `voc`: the half bar being laid, and the chord figure the last one
+    /// laid with `vocab` was (to go on with in the next half bar).
+    at: u32,
+    fig: Option<Fig>,
+}
+
+/// `voc`: a chord figure under way: split stairs (where the pair is and
+/// which way it goes) or a jumptrill (its one-hand set and the side next).
+#[derive(Clone)]
+struct Fig {
+    split: bool,
+    step: usize,
+    up: bool,
+    hand: Vec<usize>,
+    side: usize,
+    /// The half bar it was last laid in.
+    at: u32,
 }
 
 impl Lay {
@@ -140,7 +157,9 @@ fn new_pattern(lay: &mut Lay, sizes: &[usize], origin: Option<&[u8]>) -> Vec<u8>
     let total: usize = sizes.iter().sum();
     let mut out = Vec::with_capacity(total);
     // `voc`: a busy chunk whose original is scattered takes a figure.
-    if lay.voc && sizes.len() >= VOC_BUSY && !origin.is_some_and(|o| shaped(sizes, o)) {
+    let chordy = sizes.iter().filter(|&&s| s >= 2).count() * 2 >= sizes.len();
+    let busy = if chordy { VOC_BUSY_CHORDS } else { VOC_BUSY };
+    if lay.voc && sizes.len() >= busy && !origin.is_some_and(|o| shaped(sizes, o)) {
         return vocab(lay, sizes);
     }
     // A keyboard chart's own shape: its lanes ranked, spread over ours.
@@ -249,11 +268,16 @@ fn lean(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
 
 /// `voc`: a chunk with this many groups or more (eight a bar) is busy.
 const VOC_BUSY: usize = 4;
+/// `voc`: a chunk mostly of chords takes a figure from this many groups (a
+/// chord on each quarter): DJMAX lays split stairs and jumptrills in bars of
+/// four to seven groups as much as in busier ones (5% and 3%, B55 M2).
+const VOC_BUSY_CHORDS: usize = 2;
 /// `voc`: how a busy chunk of chords is laid: split stairs, a jumptrill,
 /// else chords between the hands (`lean`). DJMAX 8B: the two together are
-/// 8% of main-lane groups, ours 0.3-1.7% (B55 M1).
-const VOC_SPLIT: f64 = 0.4;
-const VOC_JUMPTRILL: f64 = 0.35;
+/// 8% of main-lane groups, ours 0.3-1.7% (B55 M1); in half bars mostly of
+/// chords, 18.7% of the groups, IIDX `pat+voc` 17.1% with these shares.
+const VOC_SPLIT: f64 = 0.45;
+const VOC_JUMPTRILL: f64 = 0.45;
 /// `voc`: how a busy chunk of single notes is laid, in turn: stairs, a
 /// bent stair, a trill, a zigzag, else an anchor. DJMAX 8B, bars of twelve
 /// groups or more: stairs 19%, trills 12%, two-hand runs 10% (B55 M2).
@@ -325,38 +349,63 @@ fn vocab(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
     let r = lay.rng.next_unit();
     let chords = sizes.iter().filter(|&&s| s >= 2).count() * 2 >= sizes.len();
     if chords && k >= 4 {
-        if r < VOC_SPLIT {
-            // Split stairs: a pair two lanes apart stepping one lane at a
-            // time, turning at the edges (13 24 35 46 35).
-            let span = k - 2;
-            let start = lay.rng.next_u64() as usize % span;
-            let up = lay.rng.next_u64() & 1 == 0;
-            for (g, &s) in sizes.iter().enumerate() {
-                let p = bounce(start + g, span);
-                let p = if up { p } else { span - 1 - p };
-                push_set(&mut out, &[p, p + 2, p + 4], s, k);
-            }
-            return out;
-        }
-        if r < VOC_SPLIT + VOC_JUMPTRILL {
-            // A jumptrill: a set on one hand, then its mirror on the other.
-            let mut hand: Vec<usize> = if half == 3 {
-                vec![0, 2, 1]
-            } else {
-                (0..half).collect()
-            };
-            let turn = lay.rng.next_u64() as usize % half;
-            hand.rotate_left(turn);
-            let mut side = (lay.rng.next_u64() & 1) as usize;
-            for &s in sizes {
-                let set: Vec<usize> = if side == 0 {
-                    hand.clone()
+        let span = k - 2;
+        // A figure the chunk just before was laid as goes on (DJMAX split
+        // stairs run 3.8 groups, often over a half bar's edge); else a new
+        // one.
+        let going = lay.fig.take().filter(|f| f.at + 1 == lay.at);
+        let fig = match going {
+            Some(f) => Some(f),
+            None if r < VOC_SPLIT => Some(Fig {
+                split: true,
+                step: lay.rng.next_u64() as usize % span,
+                up: lay.rng.next_u64() & 1 == 0,
+                hand: Vec::new(),
+                side: 0,
+                at: 0,
+            }),
+            None if r < VOC_SPLIT + VOC_JUMPTRILL => {
+                let mut hand: Vec<usize> = if half == 3 {
+                    vec![0, 2, 1]
                 } else {
-                    hand.iter().map(|&l| k - 1 - l).collect()
+                    (0..half).collect()
                 };
-                push_set(&mut out, &set, s, k);
-                side = 1 - side;
+                let turn = lay.rng.next_u64() as usize % half;
+                hand.rotate_left(turn);
+                Some(Fig {
+                    split: false,
+                    step: 0,
+                    up: false,
+                    hand,
+                    side: (lay.rng.next_u64() & 1) as usize,
+                    at: 0,
+                })
             }
+            None => None,
+        };
+        if let Some(mut f) = fig {
+            for &s in sizes {
+                if f.split {
+                    // Split stairs: a pair two lanes apart stepping one
+                    // lane at a time, turning at the edges (13 24 35 46 35).
+                    let p = bounce(f.step, span);
+                    let p = if f.up { p } else { span - 1 - p };
+                    push_set(&mut out, &[p, p + 2, p + 4], s, k);
+                    f.step += 1;
+                } else {
+                    // A jumptrill: a set on one hand, then its mirror on
+                    // the other.
+                    let set: Vec<usize> = if f.side == 0 {
+                        f.hand.clone()
+                    } else {
+                        f.hand.iter().map(|&l| k - 1 - l).collect()
+                    };
+                    push_set(&mut out, &set, s, k);
+                    f.side = 1 - f.side;
+                }
+            }
+            f.at = lay.at;
+            lay.fig = Some(f);
             return out;
         }
         return lean(lay, sizes);
@@ -458,6 +507,8 @@ pub(crate) fn arrange(
         held: [i64::MIN / 4; MAX_LANES],
         rng: SplitMix64::new(a.seed ^ 0x7061_7474),
         voc: a.voc,
+        at: 0,
+        fig: None,
     };
     let half = BAR_SLOTS / 2;
     let own: Vec<usize> = (0..groups.len())
@@ -508,6 +559,7 @@ pub(crate) fn arrange(
             .map(|&gi| groups[gi].slot - part * half)
             .collect();
         let at_bar = bar * 2 + part as u32;
+        lay.at = at_bar;
 
         // 1. A chunk before with these sounds: its lanes, note for note.
         let mut want: Vec<Option<u8>> = vec![None; items.len()];
@@ -876,6 +928,8 @@ mod tests {
             held: [0; MAX_LANES],
             rng: SplitMix64::new(seed),
             voc: true,
+            at: 0,
+            fig: None,
         }
     }
 
@@ -927,6 +981,36 @@ mod tests {
             split >= 10 && jumptrill >= 10,
             "split {split}, jumptrill {jumptrill}"
         );
+    }
+
+    #[test]
+    fn a_chord_figure_goes_on_into_the_next_half_bar() {
+        // Two chords a half bar, twice: one split stair or jumptrill of four.
+        let sizes = [2usize; 2];
+        let mut whole = 0;
+        for seed in 0..60 {
+            let mut l = lay(6, seed);
+            let mut out = vocab(&mut l, &sizes);
+            l.at = 1;
+            out.extend(vocab(&mut l, &sizes));
+            let gs: Vec<Vec<u8>> = by_group(&out, &[2; 4])
+                .into_iter()
+                .map(|mut g| {
+                    g.sort();
+                    g
+                })
+                .collect();
+            let split = gs.windows(2).all(|w| {
+                let d = w[1][0] as i32 - w[0][0] as i32;
+                d.abs() == 1 && w[1][1] as i32 - w[0][1] as i32 == d
+            });
+            let trill = gs
+                .windows(3)
+                .all(|w| w[0] == w[2] && w[0].iter().all(|x| !w[1].contains(x)));
+            whole += (split || trill) as usize;
+        }
+        // Lean chords (a quarter of new figures) need not.
+        assert!(whole >= 35, "{whole}/60");
     }
 
     #[test]
