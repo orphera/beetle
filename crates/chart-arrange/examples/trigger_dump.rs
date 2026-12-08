@@ -148,29 +148,45 @@ fn main() {
         write(&mut human, i, *bpm, g, &own);
     }
     std::fs::write(out_dir.join("human.txt"), human).unwrap();
-    // Each preset, and some with the trigger layer (`tl`, B54).
+    // Each preset, and some with the trigger layer (`tl`, B54) and the
+    // vocabulary (`voc`, B55). A fourth argument names the runs to write
+    // (`pat,pat+tl+voc`), else all.
+    let only: Option<Vec<String>> = args
+        .get(4)
+        .map(|s| s.split(',').map(str::to_string).collect());
     let runs = [
-        (Preset::Flow, false),
-        (Preset::Song, false),
-        (Preset::Neural, false),
-        (Preset::NeuralRule, false),
-        (Preset::Pattern, false),
-        (Preset::Flow, true),
-        (Preset::NeuralRule, true),
-        (Preset::Pattern, true),
+        (Preset::Flow, false, false),
+        (Preset::Song, false, false),
+        (Preset::Neural, false, false),
+        (Preset::NeuralRule, false, false),
+        (Preset::Pattern, false, false),
+        (Preset::Flow, true, false),
+        (Preset::NeuralRule, true, false),
+        (Preset::Pattern, true, false),
+        (Preset::Pattern, false, true),
+        (Preset::Pattern, true, true),
     ];
-    for (preset, tl) in runs {
+    for (preset, tl, voc) in runs {
+        let name = format!(
+            "{}{}{}",
+            preset.name(),
+            if tl { "+tl" } else { "" },
+            if voc { "+voc" } else { "" }
+        );
+        if only.as_ref().is_some_and(|o| !o.contains(&name)) {
+            continue;
+        }
         let mut text = String::new();
         for (i, (g, bpm)) in charts.iter().enumerate() {
             let a = chart_arrange::Arrange {
                 seed: i as u64 + 1,
                 tl,
+                voc,
                 ..preset.arrange(8)
             };
             let lanes = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
             write(&mut text, i, *bpm, g, &lanes);
         }
-        let name = format!("{}{}", preset.name(), if tl { "+tl" } else { "" });
         std::fs::write(out_dir.join(format!("{name}.txt")), text).unwrap();
         println!("{name}");
     }

@@ -50,6 +50,7 @@
 //! | `sect` | the song in phrases of four bars (B45): drums are not searched: each drum keeps its own lane through the song and the one beside it for a quick hit again (`sect_drums`); 8K cymbals are triggers (`trig`) only on a phrase's first beat in its calmest phrases, on the half bars in the middle ones, everywhere in the loudest; other parts get the triggers so, through the search; a drum fill at a phrase's end runs across the lanes left to right. Returning bars are not turned (`vary`) |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
+//! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`); a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, a main note on the lane hit a sixteenth before moves within its hand |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -122,6 +123,9 @@ pub struct Arrange {
     /// 8K: the triggers are a layer of their own (`tl`, B54, `trigger`):
     /// laid over the other features' lanes.
     pub tl: bool,
+    /// With `pat`: busy chunks laid as figures of the vocabulary, mirrored
+    /// repeats, and (with `tl`) no quick jacks (`voc`, B55).
+    pub voc: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -167,6 +171,7 @@ impl Arrange {
                 lanes: self.lanes,
                 pat: true,
                 tl: self.tl && self.lanes == 8,
+                voc: self.voc,
                 jack_ms: self.jack_ms,
                 seed: self.seed,
                 ..Default::default()
@@ -183,6 +188,7 @@ impl Arrange {
                 ..Default::default()
             };
         }
+        self.voc = false;
         if kind != Source::Strings {
             self.ln = false;
         }
@@ -253,6 +259,7 @@ impl Arrange {
             (self.sect, "sect"),
             (self.ln, "ln"),
             (self.tl, "tl"),
+            (self.voc, "voc"),
         ] {
             if on {
                 out += "+";
@@ -323,6 +330,7 @@ impl Arrange {
                 "sect" => a.sect = true,
                 "ln" => a.ln = true,
                 "tl" => a.tl = true,
+                "voc" => a.voc = true,
                 _ => {
                     if let Some(m) = p.strip_prefix("run") {
                         a.run = number(m).filter(|m| (2..=MAX_RUN as u64).contains(m))? as u8;
@@ -1619,6 +1627,9 @@ pub fn arrange_with_sounds(
     let mut lanes = arrange_base(&a, kind, jack_ms, groups, sounds);
     if a.tl {
         trigger::lay(kind, groups, &mut lanes);
+        if a.voc {
+            trigger::unjack(groups, &mut lanes);
+        }
     }
     lanes
 }
@@ -2225,6 +2236,7 @@ mod tests {
             rule: false,
             ln: true,
             tl: true,
+            voc: true,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),
@@ -2234,7 +2246,7 @@ mod tests {
         };
         assert_eq!(
             all.key(),
-            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+j150+d90+run3+mix4+r9+s12345"
+            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+voc+j150+d90+run3+mix4+r9+s12345"
         );
         assert_eq!(Arrange::parse(&all.key()), Some(all));
     }

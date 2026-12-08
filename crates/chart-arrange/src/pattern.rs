@@ -97,6 +97,8 @@ struct Lay {
     last: [i64; MAX_LANES],
     held: [i64; MAX_LANES],
     rng: SplitMix64,
+    /// `voc`: figures of the vocabulary for busy chunks.
+    voc: bool,
 }
 
 impl Lay {
@@ -137,6 +139,10 @@ fn new_pattern(lay: &mut Lay, sizes: &[usize], origin: Option<&[u8]>) -> Vec<u8>
     let k = lay.inner.len();
     let total: usize = sizes.iter().sum();
     let mut out = Vec::with_capacity(total);
+    // `voc`: a busy chunk whose original is scattered takes a figure.
+    if lay.voc && sizes.len() >= VOC_BUSY && !origin.is_some_and(|o| shaped(sizes, o)) {
+        return vocab(lay, sizes);
+    }
     // A keyboard chart's own shape: its lanes ranked, spread over ours.
     if let Some(o) = origin {
         let lo = *o.iter().min().unwrap_or(&0) as i32;
@@ -152,29 +158,7 @@ fn new_pattern(lay: &mut Lay, sizes: &[usize], origin: Option<&[u8]>) -> Vec<u8>
     }
     let chords = sizes.iter().filter(|&&s| s >= 2).count() * 2 >= sizes.len();
     if chords {
-        // Chords between the hands: left-leaning, then right-leaning.
-        let mut side = (lay.rng.next_u64() & 1) as usize;
-        for &s in sizes {
-            let half = k / 2;
-            let mut lanes: Vec<u8> = Vec::new();
-            for j in 0..s.min(k) {
-                // Fill the leaning hand first, then the other.
-                let (h, idx) = if j < half {
-                    (side, j)
-                } else {
-                    (1 - side, j - half)
-                };
-                let pick = (lay.rng.next_u64() as usize + idx) % half;
-                let mut l = if h == 0 { pick } else { half + pick };
-                while lanes.contains(&(l as u8)) {
-                    l = (l + 1) % k;
-                }
-                lanes.push(l as u8);
-            }
-            out.extend(lanes);
-            side = 1 - side;
-        }
-        return out;
+        return lean(lay, sizes);
     }
     // Single notes: a figure by how many there are.
     let r = lay.rng.next_unit();
@@ -235,6 +219,220 @@ fn new_pattern(lay: &mut Lay, sizes: &[usize], origin: Option<&[u8]>) -> Vec<u8>
     out
 }
 
+/// Chords between the hands: left-leaning, then right-leaning.
+fn lean(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
+    let k = lay.inner.len();
+    let mut out = Vec::new();
+    let mut side = (lay.rng.next_u64() & 1) as usize;
+    for &s in sizes {
+        let half = k / 2;
+        let mut lanes: Vec<u8> = Vec::new();
+        for j in 0..s.min(k) {
+            // Fill the leaning hand first, then the other.
+            let (h, idx) = if j < half {
+                (side, j)
+            } else {
+                (1 - side, j - half)
+            };
+            let pick = (lay.rng.next_u64() as usize + idx) % half;
+            let mut l = if h == 0 { pick } else { half + pick };
+            while lanes.contains(&(l as u8)) {
+                l = (l + 1) % k;
+            }
+            lanes.push(l as u8);
+        }
+        out.extend(lanes);
+        side = 1 - side;
+    }
+    out
+}
+
+/// `voc`: a chunk with this many groups or more (eight a bar) is busy.
+const VOC_BUSY: usize = 4;
+/// `voc`: how a busy chunk of chords is laid: split stairs, a jumptrill,
+/// else chords between the hands (`lean`). DJMAX 8B: the two together are
+/// 8% of main-lane groups, ours 0.3-1.7% (B55 M1).
+const VOC_SPLIT: f64 = 0.4;
+const VOC_JUMPTRILL: f64 = 0.35;
+/// `voc`: how a busy chunk of single notes is laid, in turn: stairs, a
+/// bent stair, a trill, a zigzag, else an anchor. DJMAX 8B, bars of twelve
+/// groups or more: stairs 19%, trills 12%, two-hand runs 10% (B55 M2).
+const VOC_SINGLES: [f64; 4] = [0.35, 0.5, 0.7, 0.92];
+/// `voc`: how often a chunk that repeats one before is played mirrored, and
+/// a rhythm that comes back takes the shape before mirrored. DJMAX 8B: a
+/// rhythm that comes back is 22% the same lanes, 11% mirrored (B55 M2).
+const VOC_MIRROR_REPEAT: f64 = 0.2;
+const VOC_MIRROR_SHAPE: f64 = 0.35;
+
+/// Whether a keyboard chunk's own lanes have a shape worth keeping: one or
+/// two lanes, steps of a lane at most, or one way all along. A chunk mostly
+/// of chords has none (it takes split stairs or a jumptrill).
+fn shaped(sizes: &[usize], origin: &[u8]) -> bool {
+    if sizes.iter().filter(|&&s| s >= 2).count() * 2 >= sizes.len() {
+        return false;
+    }
+    let mut leads = Vec::with_capacity(sizes.len());
+    let mut at = 0;
+    for &s in sizes {
+        leads.push(*origin[at..at + s].iter().min().unwrap() as i32);
+        at += s;
+    }
+    let mut lanes = leads.clone();
+    lanes.sort_unstable();
+    lanes.dedup();
+    let steps: Vec<i32> = leads.windows(2).map(|w| w[1] - w[0]).collect();
+    lanes.len() <= 2
+        || steps.iter().all(|s| s.abs() <= 1)
+        || steps.iter().all(|&s| s >= 0)
+        || steps.iter().all(|&s| s <= 0)
+}
+
+/// Back and forth over `0..m`: 0 1 2 1 0 1 2 ...
+fn bounce(i: usize, m: usize) -> usize {
+    if m <= 1 {
+        return 0;
+    }
+    let p = i % (2 * m - 2);
+    if p < m {
+        p
+    } else {
+        2 * m - 2 - p
+    }
+}
+
+/// A group of `s` notes on `want`'s lanes (those under `k`), then the free
+/// lanes nearest the first.
+fn push_set(out: &mut Vec<u8>, want: &[usize], s: usize, k: usize) {
+    let mut lanes: Vec<usize> = Vec::new();
+    for &l in want {
+        if l < k && !lanes.contains(&l) && lanes.len() < s {
+            lanes.push(l);
+        }
+    }
+    let first = want.first().copied().unwrap_or(0) as i32;
+    let mut rest: Vec<usize> = (0..k).filter(|l| !lanes.contains(l)).collect();
+    rest.sort_by_key(|&l| ((l as i32 - first).abs(), l));
+    lanes.extend(rest.into_iter().take(s.min(k).saturating_sub(lanes.len())));
+    out.extend(lanes.into_iter().map(|l| l as u8));
+}
+
+/// `voc`: a busy chunk's lanes (indices into `inner`) as a figure of the
+/// vocabulary (`docs/specs/arrange_pattern_vocabulary.md`).
+fn vocab(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
+    let k = lay.inner.len();
+    let half = (k / 2).max(1);
+    let mut out = Vec::new();
+    let r = lay.rng.next_unit();
+    let chords = sizes.iter().filter(|&&s| s >= 2).count() * 2 >= sizes.len();
+    if chords && k >= 4 {
+        if r < VOC_SPLIT {
+            // Split stairs: a pair two lanes apart stepping one lane at a
+            // time, turning at the edges (13 24 35 46 35).
+            let span = k - 2;
+            let start = lay.rng.next_u64() as usize % span;
+            let up = lay.rng.next_u64() & 1 == 0;
+            for (g, &s) in sizes.iter().enumerate() {
+                let p = bounce(start + g, span);
+                let p = if up { p } else { span - 1 - p };
+                push_set(&mut out, &[p, p + 2, p + 4], s, k);
+            }
+            return out;
+        }
+        if r < VOC_SPLIT + VOC_JUMPTRILL {
+            // A jumptrill: a set on one hand, then its mirror on the other.
+            let mut hand: Vec<usize> = if half == 3 {
+                vec![0, 2, 1]
+            } else {
+                (0..half).collect()
+            };
+            let turn = lay.rng.next_u64() as usize % half;
+            hand.rotate_left(turn);
+            let mut side = (lay.rng.next_u64() & 1) as usize;
+            for &s in sizes {
+                let set: Vec<usize> = if side == 0 {
+                    hand.clone()
+                } else {
+                    hand.iter().map(|&l| k - 1 - l).collect()
+                };
+                push_set(&mut out, &set, s, k);
+                side = 1 - side;
+            }
+            return out;
+        }
+        return lean(lay, sizes);
+    }
+    let start = lay.rng.next_u64() as usize % k;
+    let walk = |step: &dyn Fn(usize) -> usize| -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut j = 0;
+        for &s in sizes {
+            for _ in 0..s {
+                out.push((step(j) % k) as u8);
+                j += 1;
+            }
+        }
+        out
+    };
+    match () {
+        // Stairs, turning back at the edges.
+        _ if r < VOC_SINGLES[0] => {
+            let up = lay.rng.next_u64() & 1 == 0;
+            walk(&|j| {
+                let p = bounce(start + j, k);
+                if up {
+                    p
+                } else {
+                    k - 1 - p
+                }
+            })
+        }
+        // A bent stair: up three, back two (1234 32 3456 ...).
+        _ if r < VOC_SINGLES[1] && k >= 4 => {
+            const BENT: [usize; 6] = [0, 1, 2, 3, 2, 1];
+            let base = lay.rng.next_u64() as usize % (k - 3);
+            let up = lay.rng.next_u64() & 1 == 0;
+            walk(&|j| {
+                let p = BENT[j % BENT.len()];
+                base + if up { p } else { 3 - p }
+            })
+        }
+        // A trill, one lane on each hand.
+        _ if r < VOC_SINGLES[2] => {
+            let a = start % half;
+            walk(&|j| if j % 2 == 0 { a } else { a + half })
+        }
+        // A zigzag between the hands.
+        _ if r < VOC_SINGLES[3] => {
+            let a = start % half;
+            walk(&|j| {
+                if j % 2 == 0 {
+                    a + j / 2 % 2
+                } else {
+                    k - 1 - a - j / 2 % 2
+                }
+            })
+        }
+        // An anchor: one lane every other note, the other hand stepping
+        // between (1 4 1 5 1 6 1 5).
+        _ => {
+            let left = start < half;
+            let a = if left {
+                start % half
+            } else {
+                half + start % half
+            };
+            let other = if left { half } else { 0 };
+            walk(&|j| {
+                if j % 2 == 0 {
+                    a
+                } else {
+                    other + bounce(j / 2, k - half)
+                }
+            })
+        }
+    }
+}
+
 pub(crate) fn arrange(
     a: &Arrange,
     kind: Source,
@@ -255,6 +453,7 @@ pub(crate) fn arrange(
         last: [i64::MIN / 4; MAX_LANES],
         held: [i64::MIN / 4; MAX_LANES],
         rng: SplitMix64::new(a.seed ^ 0x7061_7474),
+        voc: a.voc,
     };
     let half = BAR_SLOTS / 2;
     let own: Vec<usize> = (0..groups.len())
@@ -330,11 +529,23 @@ pub(crate) fn arrange(
                     }
                 }
                 placed = true;
-                // Its triggers on the same sides.
+                // `voc`: now and then the whole chunk mirrored.
+                let mirror = lay.voc && lay.rng.next_unit() < VOC_MIRROR_REPEAT;
+                let turn = |l: u8| {
+                    if mirror {
+                        (n - 1 - l as usize) as u8
+                    } else {
+                        l
+                    }
+                };
+                for w in want.iter_mut() {
+                    *w = w.map(turn);
+                }
+                // Its triggers on the same sides (mirrored: the other).
                 for &gi in chunk {
                     if let Some((ti, l)) = triggers[gi] {
                         let k = trig_key(gi, ti);
-                        let side = d.trig.iter().find(|x| x.0 == k).map_or(l, |x| x.1);
+                        let side = d.trig.iter().find(|x| x.0 == k).map_or(l, |x| turn(x.1));
                         triggers[gi] = Some((ti, side));
                     }
                 }
@@ -357,23 +568,30 @@ pub(crate) fn arrange(
                         && d.lanes.iter().all(Option::is_some)
                 })
             {
-                let k = lay.inner.len() as i32;
-                let first = lay.inner[0] as i32;
-                let idx: Vec<i32> = d.lanes.iter().map(|l| l.unwrap() as i32 - first).collect();
-                let (lo, hi) = (*idx.iter().min().unwrap(), *idx.iter().max().unwrap());
-                let flip = lay.rng.next_unit() < 0.25;
-                let room = k - 1 - (hi - lo);
-                let shift = if room > 0 {
-                    (lay.rng.next_u64() % (room as u64 + 1)) as i32
-                } else {
-                    0
-                };
                 // Items are in the same order as the earlier chunk's (place, sound).
                 let mut order: Vec<usize> = (0..items.len()).collect();
                 order.sort_by_key(|&j| (items[j].at, items[j].sound));
-                for (o, &j) in order.iter().enumerate() {
-                    let v = if flip { hi - idx[o] } else { idx[o] - lo };
-                    want[j] = Some((first + shift + v) as u8);
+                if lay.voc && lay.rng.next_unit() < VOC_MIRROR_SHAPE {
+                    // `voc`: the shape mirrored across the lanes.
+                    for (o, &j) in order.iter().enumerate() {
+                        want[j] = d.lanes[o].map(|l| (n - 1 - l as usize) as u8);
+                    }
+                } else {
+                    let k = lay.inner.len() as i32;
+                    let first = lay.inner[0] as i32;
+                    let idx: Vec<i32> = d.lanes.iter().map(|l| l.unwrap() as i32 - first).collect();
+                    let (lo, hi) = (*idx.iter().min().unwrap(), *idx.iter().max().unwrap());
+                    let flip = lay.rng.next_unit() < 0.25;
+                    let room = k - 1 - (hi - lo);
+                    let shift = if room > 0 {
+                        (lay.rng.next_u64() % (room as u64 + 1)) as i32
+                    } else {
+                        0
+                    };
+                    for (o, &j) in order.iter().enumerate() {
+                        let v = if flip { hi - idx[o] } else { idx[o] - lo };
+                        want[j] = Some((first + shift + v) as u8);
+                    }
                 }
             }
         }
@@ -625,6 +843,168 @@ mod tests {
                 assert!(l.iter().filter(|&&x| x == Some(0) || x == Some(7)).count() <= 1);
             }
         }
+    }
+
+    fn lay(k: u8, seed: u64) -> Lay {
+        Lay {
+            n: k as usize,
+            inner: (0..k).collect(),
+            jack: 0.0,
+            last: [0; MAX_LANES],
+            held: [0; MAX_LANES],
+            rng: SplitMix64::new(seed),
+            voc: true,
+        }
+    }
+
+    /// Splits `out` into groups of `sizes`.
+    fn by_group(out: &[u8], sizes: &[usize]) -> Vec<Vec<u8>> {
+        let mut at = 0;
+        sizes
+            .iter()
+            .map(|&s| {
+                let g = out[at..at + s].to_vec();
+                at += s;
+                g
+            })
+            .collect()
+    }
+
+    #[test]
+    fn busy_chords_become_split_stairs_or_jumptrills() {
+        let sizes = [2usize; 8];
+        let (mut split, mut jumptrill) = (0, 0);
+        for seed in 0..60 {
+            let out = vocab(&mut lay(6, seed), &sizes);
+            let gs = by_group(&out, &sizes);
+            for g in &gs {
+                assert!(g.iter().all(|&l| l < 6) && g[0] != g[1]);
+            }
+            let sorted: Vec<Vec<u8>> = gs
+                .iter()
+                .map(|g| {
+                    let mut g = g.clone();
+                    g.sort();
+                    g
+                })
+                .collect();
+            if sorted.windows(2).all(|w| {
+                let d = w[1][0] as i32 - w[0][0] as i32;
+                d.abs() == 1 && w[1][1] as i32 - w[0][1] as i32 == d
+            }) {
+                split += 1;
+            }
+            if sorted
+                .windows(3)
+                .all(|w| w[0] == w[2] && w[0].iter().all(|l| !w[1].contains(l)))
+            {
+                jumptrill += 1;
+            }
+        }
+        assert!(
+            split >= 10 && jumptrill >= 10,
+            "split {split}, jumptrill {jumptrill}"
+        );
+    }
+
+    #[test]
+    fn busy_singles_take_figures() {
+        // Stairs, bent stairs, trills, zigzags and anchors all come out.
+        let sizes = [1usize; 8];
+        let mut kinds = std::collections::BTreeSet::new();
+        for seed in 0..80 {
+            let out = vocab(&mut lay(6, seed), &sizes);
+            let steps: Vec<i32> = out.windows(2).map(|w| w[1] as i32 - w[0] as i32).collect();
+            let two = {
+                let mut l = out.clone();
+                l.sort();
+                l.dedup();
+                l.len() == 2
+            };
+            kinds.insert(match () {
+                _ if two => "trill",
+                _ if steps.iter().all(|s| s.abs() == 1)
+                    && steps[..3].iter().all(|&s| s == steps[0]) =>
+                {
+                    if steps[3] == steps[0]
+                        || steps.windows(2).filter(|w| w[0] != w[1]).count() <= 1
+                    {
+                        "stairs"
+                    } else {
+                        "bent"
+                    }
+                }
+                _ if out.iter().step_by(2).all(|&l| l == out[0]) => "anchor",
+                _ => "zigzag",
+            });
+        }
+        assert_eq!(kinds.len(), 5, "{kinds:?}");
+    }
+
+    #[test]
+    fn a_keyboard_chunk_keeps_its_own_shape_unless_scattered() {
+        assert!(shaped(&[1; 6], &[0, 1, 2, 3, 4, 5]));
+        assert!(shaped(&[1; 6], &[2, 5, 2, 5, 2, 5]));
+        assert!(shaped(&[1; 6], &[0, 2, 3, 5, 6, 6]));
+        assert!(!shaped(&[1; 6], &[0, 4, 1, 6, 2, 3]));
+        assert!(!shaped(&[2; 4], &[0, 1, 2, 3, 4, 5, 6, 0]));
+    }
+
+    fn run_voc(lanes: u8, seed: u64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
+        let a = Arrange {
+            lanes,
+            pat: true,
+            voc: true,
+            seed,
+            ..Default::default()
+        };
+        crate::arrange(&a, Source::Keys { lanes: 8 }, 120, groups)
+    }
+
+    #[test]
+    fn voc_keeps_the_rules_and_mirrors_some_repeats() {
+        let g = chart();
+        let mut mirrored = 0;
+        for lanes in [4, 6, 8] {
+            for seed in 0..20 {
+                let out = run_voc(lanes, seed, &g);
+                let mut last = [i64::MIN / 4; 8];
+                for (gr, l) in g.iter().zip(&out) {
+                    let mut seen = 0u16;
+                    for &x in l.iter().flatten() {
+                        assert!(seen & (1 << x) == 0, "lane twice in a group");
+                        seen |= 1 << x;
+                        assert!(
+                            gr.ms - last[x as usize] >= 120,
+                            "{lanes}K seed {seed}: lane {x} too soon"
+                        );
+                        last[x as usize] = gr.ms;
+                    }
+                }
+                let flip = |v: &Vec<Option<u8>>| -> Vec<Option<u8>> {
+                    v.iter().map(|l| l.map(|l| lanes - 1 - l)).collect()
+                };
+                for rep in 1..4 {
+                    let a = &out[rep * 16..rep * 16 + 8];
+                    mirrored += (a.iter().zip(&out[..8]).all(|(x, y)| *x == flip(y))
+                        && a != &out[..8]) as usize;
+                }
+            }
+        }
+        assert!(mirrored > 0);
+    }
+
+    #[test]
+    fn voc_is_its_own_key() {
+        let a = Arrange {
+            voc: true,
+            ..Preset::Pattern.arrange(8)
+        };
+        assert_eq!(a.key(), "8k+pat+voc");
+        assert_eq!(
+            Arrange::parse("8k+hand+voc").map(|a| a.for_part(Source::Drums).voc),
+            Some(false)
+        );
     }
 
     #[test]

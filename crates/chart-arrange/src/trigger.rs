@@ -438,6 +438,49 @@ pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
     lend_to_runs(groups, lanes);
 }
 
+/// Two groups this close (beats) are a sixteenth apart or less.
+const QUICK_BEATS: f64 = 0.27;
+
+/// With `voc` (B55): a main note on the lane the group just before hit, a
+/// sixteenth or less before, moves to the nearest lane of its hand that
+/// neither that group nor the one just after uses; with none it stays. The
+/// layer's moves (`move_in`, the stairs of `place`) made such jacks: 2.7 a
+/// hundred main groups on IIDX `pat+tl`, against 1.6 on DJMAX 8B and 0.3 on
+/// `pat` (B55 M2).
+pub fn unjack(groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
+    let own: Vec<usize> = (0..lanes.len())
+        .filter(|&i| lanes[i].iter().any(|l| l.is_some()))
+        .collect();
+    let quick = |a: usize, b: usize| beats(&groups[b]) - beats(&groups[a]) <= QUICK_BEATS + 1e-6;
+    for w in 1..own.len() {
+        let (a, b) = (own[w - 1], own[w]);
+        if !quick(a, b) {
+            continue;
+        }
+        let before = used(&lanes[a], usize::MAX);
+        let after = own
+            .get(w + 1)
+            .filter(|&&c| quick(b, c))
+            .map_or(0, |&c| used(&lanes[c], usize::MAX));
+        for k in 0..lanes[b].len() {
+            let Some(l) = lanes[b][k] else { continue };
+            if l == LEFT || l == RIGHT || before & 1 << l == 0 {
+                continue;
+            }
+            let busy = used(&lanes[b], k) | before | after;
+            let mine = if l <= 3 { hand(LEFT) } else { hand(RIGHT) };
+            if let Some(x) = mine
+                .iter()
+                .copied()
+                .filter(|&x| busy & 1 << x == 0)
+                .min_by_key(|&x| ((x as i32 - l as i32).abs(), x))
+            {
+                lanes[b][k] = Some(x);
+            }
+        }
+    }
+}
+
 /// A two-hand run has at least this many groups.
 const RUN_MIN: usize = 6;
 
