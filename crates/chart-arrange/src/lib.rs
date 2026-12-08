@@ -392,10 +392,14 @@ pub enum Preset {
     /// Chunk by chunk (`pat`, B47): repeated sounds keep their lanes, new
     /// ones take a pattern.
     Pattern,
+    /// `Pattern` with the pattern vocabulary (`voc`, B55) and, on 8K, the
+    /// trigger layer and accent doubles (`tl`, `dbl`, B54).
+    PatternLayer,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 8] = [
+    pub const ALL: [Preset; 9] = [
+        Preset::PatternLayer,
         Preset::Pattern,
         Preset::Flow,
         Preset::Song,
@@ -417,6 +421,7 @@ impl Preset {
             Preset::Neural => "nn",
             Preset::NeuralRule => "nnr",
             Preset::Pattern => "pat",
+            Preset::PatternLayer => "layer",
         }
     }
 
@@ -480,6 +485,14 @@ impl Preset {
             Preset::Pattern => Arrange {
                 lanes,
                 pat: true,
+                ..Default::default()
+            },
+            Preset::PatternLayer => Arrange {
+                lanes,
+                pat: true,
+                tl: true,
+                voc: true,
+                dbl: true,
                 ..Default::default()
             },
         }

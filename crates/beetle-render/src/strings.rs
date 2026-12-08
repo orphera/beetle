@@ -1341,6 +1341,10 @@ table! {
         ko "패턴",
         en "Patterns",
         ja "パターン";
+    pub VALUE_ARRANGE_LAYER =
+        ko "패턴+트리거",
+        en "Patterns + triggers",
+        ja "パターン+トリガー";
     pub VALUE_ARRANGE_CUSTOM =
         ko "직접 설정",
         en "Custom",
@@ -1754,6 +1758,10 @@ table! {
         ko "패턴: 반 마디씩 짜요. 앞에 나온 소리는 같은 레인으로 반복하고, 새 구간은 계단, 지그재그, 트릴, 화음 같은 패턴으로 놓은 뒤 한 레인 연타와 억지 따닥이를 고쳐요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Patterns: laid out half a bar at a time. Sounds that came before come back on the same lanes; new parts take a pattern (stairs, zigzag, trill, chords), then quick repeats on one lane and forced double hits are fixed. Another seed gives another chart.",
         ja "パターン: 半小節ずつ組みます。前に出た音は同じレーンで繰り返し、新しい部分は階段、ジグザグ、トリル、和音などのパターンで置いてから、同じレーンの連打と無理な二連打を直します。シードを変えると別の譜面になります。";
+    pub HELP_ARRANGE_PRESET_LAYER =
+        ko "패턴+트리거: 패턴에 더해, 바쁜 구간을 계단, 트릴, 겹계단, 동치트릴 같은 모양으로 놓아요. 8K는 바깥 레인에 트리거 층(트릴, 양쪽 동시)을 깔고, 센 박에 소리 없는 노트를 더해 동시치기를 늘려요. 시드를 바꾸면 다른 채보가 나와요.",
+        en "Patterns + triggers: like Patterns, and busy parts take shapes such as stairs, trills, split stairs and jumptrills. On 8K the outer lanes carry a trigger layer (trills, both at once), and strong beats get soundless notes for more chords. Another seed gives another chart.",
+        ja "パターン+トリガー: パターンに加えて、忙しい部分を階段、トリル、ずれ階段、同時トリルなどの形で置きます。8Kでは外側のレーンにトリガーの層(トリル、両側同時)を敷き、強い拍に音のないノーツを足して同時押しを増やします。シードを変えると別の譜面になります。";
     pub HELP_ARRANGE_PRESET_CUSTOM =
         ko "직접 설정: 고급 옵션에서 고른 규칙을 그대로 써요.",
         en "Custom: uses the rules chosen in the advanced options as they are.",
