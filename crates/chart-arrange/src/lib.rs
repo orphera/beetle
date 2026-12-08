@@ -74,6 +74,7 @@ mod nn;
 mod pattern;
 mod side;
 pub mod sound;
+pub mod trigger;
 pub use nn::Sounds;
 pub use side::Side;
 
