@@ -435,6 +435,73 @@ pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
             i = j + 1;
         }
     }
+    lend_to_runs(groups, lanes);
+}
+
+/// A two-hand run has at least this many groups.
+const RUN_MIN: usize = 6;
+
+/// The hand a group's notes on the main lanes are all on: `Some(LEFT)` for
+/// lanes 1-3, `Some(RIGHT)` for 4-6; `None` with no main note, both hands,
+/// or a trigger already.
+fn one_hand(lanes: &[Option<u8>]) -> Option<u8> {
+    let on: Vec<u8> = lanes.iter().flatten().copied().collect();
+    if on.is_empty() || on.iter().any(|&l| l == LEFT || l == RIGHT) {
+        return None;
+    }
+    if on.iter().all(|&l| l <= 3) {
+        Some(LEFT)
+    } else if on.iter().all(|&l| l >= 4) {
+        Some(RIGHT)
+    } else {
+        None
+    }
+}
+
+/// Two-hand runs get triggers on the hand that plays (DJMAX 8B: 60% of
+/// rolls and fills of six groups or more, each at most half a beat after
+/// the last, with the hand changing every group, carry triggers, and 79% of
+/// those are on the hand playing that group: `R+5 L+2 R+5 L+2`). In such a
+/// run each group with two notes or more on its hand lends the one on the
+/// outermost lane to that hand's trigger. A group with one note keeps it:
+/// a trigger needs a note of its own (not yet: B54 T3).
+fn lend_to_runs(groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
+    let own: Vec<usize> = (0..groups.len())
+        .filter(|&i| !groups[i].borrowed() && lanes[i].iter().any(|l| l.is_some()))
+        .collect();
+    let mut i = 0;
+    while i < own.len() {
+        let mut j = i;
+        while j + 1 < own.len() {
+            let (a, b) = (own[j], own[j + 1]);
+            let (ha, hb) = (one_hand(&lanes[a]), one_hand(&lanes[b]));
+            if ha.is_none()
+                || hb.is_none()
+                || ha == hb
+                || beats(&groups[b]) - beats(&groups[a]) > TRILL_BEATS + 1e-6
+            {
+                break;
+            }
+            j += 1;
+        }
+        if j + 1 - i >= RUN_MIN {
+            for &gi in &own[i..=j] {
+                let side = one_hand(&lanes[gi]).unwrap();
+                let l = &mut lanes[gi];
+                if l.iter().flatten().count() < 2 {
+                    continue;
+                }
+                let outer = |x: u8| if side == LEFT { x } else { 7 - x };
+                if let Some(k) = (0..l.len())
+                    .filter(|&k| l[k].is_some())
+                    .min_by_key(|&k| (outer(l[k].unwrap()), k))
+                {
+                    l[k] = Some(side);
+                }
+            }
+        }
+        i = j + 1;
+    }
 }
 
 /// A filled trill has at least this many hits.
@@ -894,6 +961,73 @@ mod tests {
             .map(|i| (i, 0))
             .collect();
         assert_eq!(fill(&groups, &p[0].groups, &run[..4]), None);
+    }
+
+    /// Sixteenths from the start of bar 0, two notes each.
+    fn sixteenths(count: u16) -> Vec<Group> {
+        let n: Vec<_> = (0..count)
+            .map(|s| (0u32, s, vec![note(1, 10 + s), note(2, 50 + s)]))
+            .collect();
+        chart(&n)
+    }
+
+    #[test]
+    fn a_two_hand_run_lends_its_outer_notes_to_the_playing_hands_trigger() {
+        let groups = sixteenths(8);
+        let mut lanes: Vec<Vec<Option<u8>>> = (0..8)
+            .map(|i| {
+                if i % 2 == 0 {
+                    vec![Some(2), Some(1)]
+                } else {
+                    vec![Some(5), Some(6)]
+                }
+            })
+            .collect();
+        lend_to_runs(&groups, &mut lanes);
+        for (i, l) in lanes.iter().enumerate() {
+            if i % 2 == 0 {
+                assert_eq!(l, &vec![Some(2), Some(0)]);
+            } else {
+                assert_eq!(l, &vec![Some(5), Some(7)]);
+            }
+        }
+    }
+
+    #[test]
+    fn short_runs_one_hand_runs_and_single_notes_lend_nothing() {
+        // Five groups: too short.
+        let groups = sixteenths(5);
+        let mut lanes: Vec<Vec<Option<u8>>> = (0..5)
+            .map(|i| {
+                if i % 2 == 0 {
+                    vec![Some(2), Some(1)]
+                } else {
+                    vec![Some(5), Some(6)]
+                }
+            })
+            .collect();
+        let before = lanes.clone();
+        lend_to_runs(&groups, &mut lanes);
+        assert_eq!(lanes, before);
+        // Eight groups on one hand: no hand changes.
+        let groups = sixteenths(8);
+        let mut lanes: Vec<Vec<Option<u8>>> = (0..8).map(|_| vec![Some(2), Some(1)]).collect();
+        let before = lanes.clone();
+        lend_to_runs(&groups, &mut lanes);
+        assert_eq!(lanes, before);
+        // A two-hand run of single notes (the second note off the lanes).
+        let mut lanes: Vec<Vec<Option<u8>>> = (0..8)
+            .map(|i| {
+                if i % 2 == 0 {
+                    vec![Some(2), None]
+                } else {
+                    vec![Some(5), None]
+                }
+            })
+            .collect();
+        let before = lanes.clone();
+        lend_to_runs(&groups, &mut lanes);
+        assert_eq!(lanes, before);
     }
 
     #[test]
