@@ -51,7 +51,7 @@
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
-//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `accents`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger |
+//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `added_notes`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger and, by run, nothing, a chord of one note a hand (25, 16, 34...) or a one-note stair on the main lanes under it |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -129,7 +129,7 @@ pub struct Arrange {
     /// repeats, and (with `tl`) no quick jacks (`voc`, B55).
     pub voc: bool,
     /// With `pat`, 8K keyboard charts: single notes sometimes get a second,
-    /// soundless note (`dbl`, B54, `accents`).
+    /// soundless note (`dbl`, B54, `added_notes`).
     pub dbl: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
@@ -1349,6 +1349,22 @@ fn sect_trigger(sect: &Sect, g: &Group) -> bool {
     }
 }
 
+/// `dbl` (8K keyboard charts with `pat`): the notes each group gets, none
+/// with a sound of its own (`double`): a single note sometimes a second, and
+/// the groups the trigger plan plays on both triggers what they lack for
+/// that and the main lanes under it. The caller adds them to the groups
+/// before arranging; nothing without `dbl`.
+pub fn added_notes(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Vec<Note>> {
+    let a = a.for_part(kind);
+    match kind {
+        Source::Keys { lanes } if a.dbl => {
+            let want = trigger::both_hits(kind, groups);
+            double::doubles(a.seed, lanes, groups, &want)
+        }
+        _ => vec![Vec::new(); groups.len()],
+    }
+}
+
 /// What `acc` and `even` do with a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Accent {
@@ -1383,25 +1399,11 @@ const EVEN_FILL: f64 = 0.7;
 /// group no more than two). Where that leaves a passage slow, single notes
 /// on the beats become two.
 ///
-/// `dbl` (8K keyboard charts with `pat`): single notes sometimes get a
-/// second (`double`), and nothing is trimmed.
-///
-/// Every group `Keep`s without these.
+/// Every group `Keep`s without both, and in keyboard charts (their `dbl`
+/// adds notes through `added_notes`).
 pub fn accents(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Accent> {
     let mut out = vec![Accent::Keep; groups.len()];
-    if let Source::Keys { lanes } = kind {
-        let a = a.for_part(kind);
-        if a.dbl {
-            let both = trigger::both_hits(kind, groups);
-            for (o, d) in out
-                .iter_mut()
-                .zip(double::doubles(a.seed, lanes, groups, &both))
-            {
-                if let Some(n) = d {
-                    *o = Accent::Double(n);
-                }
-            }
-        }
+    if matches!(kind, Source::Keys { .. }) {
         return out;
     }
     if kind != Source::Strings || !(a.acc || a.even) {

@@ -19,7 +19,7 @@
 use beetle_core::{
     BmsChart, ChartId, Lane, NoteEvent, NoteType, PlayMode, SongMetadata, TimingModel,
 };
-use chart_arrange::{Accent, Arrange, Group, Note, Source, BAR_SLOTS};
+use chart_arrange::{Arrange, Group, Note, Source, BAR_SLOTS};
 
 /// The lanes of a chart of `mode`, left to right, as the arranger sees
 /// them.
@@ -217,9 +217,9 @@ pub fn arrange_chart(
         lanes: source.len() as u8,
     };
     // `dbl`: second notes with no sound join their groups (`None` members).
-    let accents = chart_arrange::accents(a, kind, &groups);
-    for ((g, m), acc) in groups.iter_mut().zip(&mut members).zip(accents) {
-        if let Accent::Double(n) = acc {
+    let added = chart_arrange::added_notes(a, kind, &groups);
+    for ((g, m), add) in groups.iter_mut().zip(&mut members).zip(added) {
+        for n in add {
             g.notes.push(n);
             m.push(None);
         }

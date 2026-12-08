@@ -18,8 +18,8 @@
 //! 45% and 15% against 51% and 25%).
 //!
 //! The groups the trigger plan puts on both triggers (`trigger::both_hits`,
-//! `Style::Both`) always get one, a group of two notes too: the second
-//! trigger takes it, and a note stays on the main lanes.
+//! `Style::Both`) get the notes they lack: one for the second trigger, and
+//! one or two for what the run lays on the main lanes under it (`under`).
 
 use crate::{Group, Note, SplitMix64, BAR_SLOTS};
 
@@ -48,11 +48,11 @@ fn place(slot: u16) -> usize {
     }
 }
 
-/// The second note each group gets, if any, for a keyboard chart of
-/// `lanes` origins. A single note in a group `both` names always gets one
-/// (for the other trigger, `trigger::both_hits`).
-pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], both: &[bool]) -> Vec<Option<Note>> {
-    let mut out = vec![None; groups.len()];
+/// The notes each group gets, for a keyboard chart of `lanes` origins: a
+/// single note a second by chance; a group `want` names (the trigger plan's
+/// L+R, `trigger::both_hits`) as many as it lacks of that.
+pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], want: &[u8]) -> Vec<Vec<Note>> {
+    let mut out = vec![Vec::new(); groups.len()];
     let mut rng = SplitMix64::new(seed ^ 0x6462_6c00);
     // The last group with notes, and whether it had two or more.
     let mut last: Option<(f64, bool)> = None;
@@ -77,14 +77,20 @@ pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], both: &[bool]) -> 
                 .is_some_and(near);
         let p = place(g.slot);
         let by_chance = !(quick_after_chord || in_run && p >= 2) && roll < DBL_CHANCE[p];
-        if (g.notes.len() == 1 && (both[i] || by_chance)) || (g.notes.len() == 2 && both[i]) {
-            let n = g.notes[0];
-            let mut o = lanes.saturating_sub(1).saturating_sub(n.origin);
-            // Not on an origin the group has: beside it, toward the middle.
-            while g.notes.iter().any(|m| m.origin == o) {
+        let size = match want[i] {
+            0 if g.notes.len() == 1 && by_chance => 2,
+            0 => 0,
+            w => w as usize,
+        };
+        let n = g.notes[0];
+        let mut o = lanes.saturating_sub(1).saturating_sub(n.origin);
+        for _ in g.notes.len()..size.min(lanes as usize) {
+            // Not on an origin the group has: the mirrored one, else the
+            // next up.
+            while g.notes.iter().chain(&out[i]).any(|m| m.origin == o) {
                 o = if o + 1 < lanes { o + 1 } else { 0 };
             }
-            out[i] = Some(Note {
+            out[i].push(Note {
                 origin: o,
                 ticks: 0,
                 hold_ms: 0,
@@ -129,26 +135,37 @@ mod tests {
                 groups.push(group(bar, k * BAR_SLOTS / 4, &[2]));
             }
         }
-        let got = doubles(1, 8, &groups, &vec![false; groups.len()]);
+        let got = doubles(1, 8, &groups, &vec![0; groups.len()]);
         let share = |p: usize| {
             let at: Vec<usize> = (0..groups.len())
                 .filter(|&i| place(groups[i].slot) == p)
                 .collect();
-            at.iter().filter(|&&i| got[i].is_some()).count() as f64 / at.len() as f64
+            at.iter().filter(|&&i| !got[i].is_empty()).count() as f64 / at.len() as f64
         };
         assert!((share(0) - 0.45).abs() < 0.07, "{}", share(0));
         assert!((share(1) - 0.4).abs() < 0.05, "{}", share(1));
         for (g, d) in groups.iter().zip(&got) {
-            if let Some(d) = d {
+            assert!(d.len() <= 1);
+            for d in d {
                 assert_eq!(d.origin, 5);
                 assert_eq!(d.key, g.notes[0].key);
             }
         }
+        // A group the trigger plan wants bigger gets what it lacks, each on
+        // an origin of its own.
+        let mut want = vec![0; groups.len()];
+        want[0] = 4;
+        want[1] = 1;
+        let got = doubles(1, 8, &groups, &want);
+        let mut o: Vec<u8> = got[0].iter().map(|n| n.origin).chain([2]).collect();
+        o.sort_unstable();
+        assert_eq!(o, [2, 5, 6, 7]);
+        assert!(got[1].is_empty());
     }
 
     #[test]
-    fn dbl_is_for_8k_keyboard_charts_and_comes_through_accents() {
-        use crate::{accents, Accent, Arrange, Source};
+    fn dbl_is_for_8k_keyboard_charts_and_comes_through_added_notes() {
+        use crate::{accents, added_notes, Accent, Arrange, Source};
         let a = Arrange::parse("8k+pat+tl+voc+dbl+s3").unwrap();
         let keys = Source::Keys { lanes: 8 };
         assert_eq!(a.for_part(keys).key(), "8k+pat+tl+voc+dbl+s3");
@@ -156,15 +173,13 @@ mod tests {
         assert!(!Arrange::parse("6k+pat+dbl").unwrap().for_part(keys).dbl);
         assert!(!Arrange::parse("8k+hand+dbl").unwrap().for_part(keys).dbl);
         let groups: Vec<Group> = (0..100).map(|b| group(b, 0, &[1])).collect();
-        let got = accents(&a, keys, &groups);
-        assert!(got
-            .iter()
-            .any(|x| matches!(x, Accent::Double(n) if n.origin == 6)));
-        assert!(got.iter().all(|x| !matches!(x, Accent::Trim(_))));
-        let plain = Arrange::parse("8k+pat+tl+voc+s3").unwrap();
-        assert!(accents(&plain, keys, &groups)
+        let got = added_notes(&a, keys, &groups);
+        assert!(got.iter().flatten().any(|n| n.origin == 6));
+        assert!(accents(&a, keys, &groups)
             .iter()
             .all(|x| *x == Accent::Keep));
+        let plain = Arrange::parse("8k+pat+tl+voc+s3").unwrap();
+        assert!(added_notes(&plain, keys, &groups).iter().all(Vec::is_empty));
     }
 
     #[test]
@@ -178,14 +193,14 @@ mod tests {
                 )
             })
             .collect();
-        let got = doubles(3, 8, &groups, &vec![false; groups.len()]);
-        assert!(got.iter().any(Option::is_some));
+        let got = doubles(3, 8, &groups, &vec![0; groups.len()]);
+        assert!(got.iter().any(|d| !d.is_empty()));
         for w in got.windows(2) {
-            assert!(!(w[0].is_some() && w[1].is_some()));
+            assert!(w[0].is_empty() || w[1].is_empty());
         }
         // Inside the run only the beats get one.
         for (g, d) in groups.iter().zip(&got).skip(1) {
-            assert!(d.is_none() || place(g.slot) <= 1);
+            assert!(d.is_empty() || place(g.slot) <= 1);
         }
         // A chord leaves the group after it single, and none gets a third.
         let chords = vec![
@@ -194,11 +209,11 @@ mod tests {
             group(0, 120, &[1, 2]),
         ];
         for _ in 0..50 {
-            assert_eq!(doubles(7, 8, &chords, &[false; 3]), vec![None, None, None]);
+            assert_eq!(doubles(7, 8, &chords, &[0; 3]), vec![Vec::new(); 3]);
         }
         // The middle origin of an odd chart goes beside itself.
         let mid: Vec<Group> = (0..200).map(|b| group(b, 0, &[3])).collect();
-        let got = doubles(5, 7, &mid, &[false; 200]);
+        let got = doubles(5, 7, &mid, &[0; 200]);
         assert!(got.iter().flatten().all(|n| n.origin == 4));
     }
 }

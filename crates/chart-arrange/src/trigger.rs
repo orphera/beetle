@@ -281,8 +281,9 @@ pub enum Style {
     /// One main note goes on the other hand, by the middle.
     OtherHand,
     /// Both triggers on each hit (`dbl`): the voice's note on one, another
-    /// note of the group on the other.
-    Both,
+    /// note of the group on the other, and on the main lanes these (0 none,
+    /// `under`).
+    Both([u8; 2]),
 }
 
 /// With `dbl`: the share (percent) of slow voice streams (every step an
@@ -293,21 +294,101 @@ pub enum Style {
 /// (11%, 92% of them there).
 const BOTH: u64 = 60;
 
-/// Whether a slow voice stream is played on both triggers.
-fn both_triggers(groups: &[Group], run: &[(usize, usize)], rhythm: u64) -> bool {
+/// What an L+R run lays on the main lanes, in percent: nothing, a chord of
+/// one note a hand, a single note in stairs (DJMAX 8B: runs all empty 36%,
+/// all chords 18%, mixed 38%; a lone L+R empty 54%, a chord 26%, one note
+/// 18%).
+const UNDER_EMPTY: u64 = 45;
+const UNDER_CHORD: u64 = 35;
+/// The chords under L+R and how often each starts a run (DJMAX: 25 51%,
+/// 16 14%, 34 13%, 36 8%, 14 7%).
+const UNDER_PAIRS: [([u8; 2], u64); 5] = [
+    ([2, 5], 50),
+    ([1, 6], 15),
+    ([3, 4], 15),
+    ([3, 6], 10),
+    ([1, 4], 10),
+];
+/// From one L+R to the next a chord stays (DJMAX 52%), goes to another
+/// that mirrors itself (21%, mostly back to 25), or moves a lane (18%), in
+/// percent.
+const UNDER_SAME: u64 = 55;
+const UNDER_MIRROR: u64 = 25;
+/// The single notes' stairs.
+const UNDER_STAIRS: [u8; 8] = [2, 3, 4, 5, 6, 5, 4, 3];
+
+fn mix(h: u64, x: u64) -> u64 {
+    let mut z = h ^ x.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The main lanes under each of an L+R run's `n` hits, from the run's hash.
+fn under(h: u64, n: usize) -> Vec<[u8; 2]> {
+    let mode = mix(h, 1) % 100;
+    if mode < UNDER_EMPTY {
+        return vec![[0, 0]; n];
+    }
+    if mode >= UNDER_EMPTY + UNDER_CHORD {
+        let start = (mix(h, 2) % 8) as usize;
+        return (0..n).map(|s| [UNDER_STAIRS[(start + s) % 8], 0]).collect();
+    }
+    let mut r = mix(h, 2) % 100;
+    let mut pair = UNDER_PAIRS[0].0;
+    for (p, w) in UNDER_PAIRS {
+        if r < w {
+            pair = p;
+            break;
+        }
+        r -= w;
+    }
+    let mirrored = [[2u8, 5], [3, 4], [1, 6]];
+    let mut out = Vec::with_capacity(n);
+    for s in 0..n {
+        if s > 0 {
+            let r = mix(h, 3 + s as u64);
+            match r % 100 {
+                x if x < UNDER_SAME => {}
+                x if x < UNDER_SAME + UNDER_MIRROR => {
+                    // Mostly back to 25 (DJMAX: half the chords).
+                    pair = if pair != mirrored[0] && (r >> 8) % 100 < 70 {
+                        mirrored[0]
+                    } else {
+                        let i = mirrored.iter().position(|&m| m == pair).unwrap_or(2);
+                        mirrored[(i + 1 + (r >> 16) as usize % 2) % 3]
+                    };
+                }
+                _ => {
+                    let d: i8 = if (r >> 8).is_multiple_of(2) { 1 } else { -1 };
+                    let (a, b) = (pair[0] as i8 + d, pair[1] as i8 + d);
+                    if (1..=3).contains(&a) && (4..=6).contains(&b) {
+                        pair = [a as u8, b as u8];
+                    }
+                }
+            }
+        }
+        out.push(pair);
+    }
+    out
+}
+
+/// Whether a slow voice stream is played on both triggers: the run's hash
+/// if so.
+fn both_triggers(groups: &[Group], run: &[(usize, usize)], rhythm: u64) -> Option<u64> {
     let slow = run
         .windows(2)
         .all(|w| beats(&groups[w[1].0]) - beats(&groups[w[0].0]) >= TRILL_BEATS - 1e-6);
     let first = &groups[run[0].0];
     let lone_on_beat = run.len() > 1 || first.slot.is_multiple_of(BAR_SLOTS / 4);
     if !slow || !lone_on_beat {
-        return false;
+        return None;
     }
     let mut h = rhythm;
     for b in [first.slot as u64, run.len() as u64] {
         h = (h ^ b).wrapping_mul(0x100_0000_01b3);
     }
-    (h >> 7) % 100 < BOTH
+    ((h >> 7) % 100 < BOTH).then_some(h)
 }
 
 /// A phrase's trill style, from its voice's rhythm: a phrase whose rhythm
@@ -432,18 +513,19 @@ pub fn plan(kind: Source, groups: &[Group], both: bool) -> Vec<Vec<Option<u8>>> 
     fixed
 }
 
-/// The groups `plan` with `both` puts on both triggers: `dbl` gives those
-/// with one note a second, for the other trigger.
-pub(crate) fn both_hits(kind: Source, groups: &[Group]) -> Vec<bool> {
-    let mut out = vec![false; groups.len()];
+/// The notes each group `plan` with `both` puts on both triggers wants (two
+/// triggers and the main lanes under them), 0 for the others: `dbl` gives
+/// the groups that have fewer the notes they lack.
+pub(crate) fn both_hits(kind: Source, groups: &[Group]) -> Vec<u8> {
+    let mut out = vec![0; groups.len()];
     walk(
         kind,
         groups,
         &voices(kind, groups),
         true,
         |gi, _, _, trill| {
-            if matches!(trill, Some((Style::Both, _))) {
-                out[gi] = true;
+            if let Some((Style::Both(u), _)) = trill {
+                out[gi] = 2 + u.iter().filter(|&&l| l != 0).count() as u8;
             }
         },
     );
@@ -468,7 +550,21 @@ fn plan_one(
     else {
         return;
     };
-    fixed[p] = if g.slot == 0 || matches!(trill, Some((Style::Both, _))) {
+    if let Some((Style::Both(u), _)) = trill {
+        fixed[p] = Some(other(side));
+        // The main lanes under it, low lane to the lowest note.
+        for l in u.into_iter().filter(|&l| l != 0) {
+            let Some(q) = (0..fixed.len())
+                .filter(|&q| fixed[q].is_none())
+                .min_by_key(|&q| (g.notes[q].origin, q))
+            else {
+                return;
+            };
+            fixed[q] = Some(l);
+        }
+        return;
+    }
+    fixed[p] = if g.slot == 0 {
         Some(other(side))
     } else {
         match trill {
@@ -537,10 +633,14 @@ fn walk(
                 }
             }
             let trill = quick(run);
-            if both && !trill && both_triggers(groups, run, rh) {
-                for (s, &(gi, k)) in run.iter().enumerate() {
+            if let Some(h) = both
+                .then(|| both_triggers(groups, run, rh))
+                .flatten()
+                .filter(|_| !trill)
+            {
+                for ((s, &(gi, k)), u) in run.iter().enumerate().zip(under(h, run.len())) {
                     let side = other(last);
-                    put(gi, k, side, Some((Style::Both, s)));
+                    put(gi, k, side, Some((Style::Both(u), s)));
                     last = side;
                 }
                 i = j + 1;
@@ -719,7 +819,7 @@ fn place(g: &Group, lanes: &mut [Option<u8>], k: usize, side: u8, trill: Option<
         )
     });
     let Some(p) = partner else { return };
-    if g.slot == 0 || matches!(trill, Some((Style::Both, _))) {
+    if g.slot == 0 || matches!(trill, Some((Style::Both(_), _))) {
         lanes[p] = Some(other(side));
         return;
     }
@@ -1241,11 +1341,11 @@ mod tests {
         let groups = chart(&rows);
         let kind = Source::Keys { lanes: 8 };
         let both = both_hits(kind, &groups);
-        assert!(both.iter().any(|&b| b) && !both.iter().all(|&b| b));
+        assert!(both.iter().any(|&b| b > 0) && !both.iter().all(|&b| b > 0));
         let lr = |f: &[Option<u8>]| f.contains(&Some(LEFT)) && f.contains(&Some(RIGHT));
-        for ((g, f), b) in groups.iter().zip(plan(kind, &groups, true)).zip(&both) {
-            assert_eq!(lr(&f), *b, "{f:?}");
-            if *b {
+        for ((g, f), &b) in groups.iter().zip(plan(kind, &groups, true)).zip(&both) {
+            assert_eq!(lr(&f), b > 0, "{f:?}");
+            if b > 0 {
                 let k = g.notes.iter().position(|n| n.key == 9).unwrap();
                 assert!(matches!(f[k], Some(LEFT | RIGHT)));
             }

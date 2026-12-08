@@ -8,7 +8,7 @@
 //! the left trigger): one line a group, `<chart> <beat> <lanes>`, lanes
 //! 0..7 comma separated.
 
-use chart_arrange::{accents, arrange, Accent, Group, Note, Preset, Source, BAR_SLOTS};
+use chart_arrange::{added_notes, arrange, Group, Note, Preset, Source, BAR_SLOTS};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -191,12 +191,10 @@ fn main() {
             };
             let kind = Source::Keys { lanes: 8 };
             // `dbl`: the second notes join their groups (they have no sound).
-            let acc = accents(&a, kind, g);
+            let added = added_notes(&a, kind, g);
             let mut g = g.clone();
-            for (g, acc) in g.iter_mut().zip(acc) {
-                if let Accent::Double(n) = acc {
-                    g.notes.push(n);
-                }
+            for (g, add) in g.iter_mut().zip(added) {
+                g.notes.extend(add);
             }
             let lanes = arrange(&a, kind, 120, &g);
             write(&mut text, i, *bpm, &g, &lanes);
