@@ -53,7 +53,6 @@ fn place(slot: u16) -> usize {
 /// L+R, `trigger::both_hits`) as many as it lacks of that.
 pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], want: &[u8]) -> Vec<Vec<Note>> {
     let mut out = vec![Vec::new(); groups.len()];
-    let mut rng = SplitMix64::new(seed ^ 0x6462_6c00);
     // The last group with notes, and whether it had two or more.
     let mut last: Option<(f64, bool)> = None;
     for (i, g) in groups.iter().enumerate() {
@@ -62,7 +61,25 @@ pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], want: &[u8]) -> Ve
         }
         let at = beats(g);
         let quick_after_chord = last.is_some_and(|(b, two)| two && at - b <= QUICK_BEATS + 1e-6);
-        let roll = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+        // The chance by the rhythm of the group's half bar and its place in
+        // it, not by the group: a rhythm that comes back gets its second
+        // notes where it got them before, whatever its sounds (a roll per
+        // group left 83% of the half bars of IIDX `pat+tl+voc+dbl` unlike
+        // any before them, 71% without `dbl`).
+        let same_half =
+            |h: &Group| h.bar == g.bar && h.slot / (BAR_SLOTS / 2) == g.slot / (BAR_SLOTS / 2);
+        let from = (0..i)
+            .rev()
+            .take_while(|&j| same_half(&groups[j]))
+            .last()
+            .unwrap_or(i);
+        let mut z = SplitMix64::new(seed ^ 0x6462_6c00 ^ (g.slot as u64) << 32).next_u64();
+        for h in groups[from..].iter().take_while(|h| same_half(h)) {
+            if !h.notes.is_empty() {
+                z = SplitMix64::new(z ^ h.slot as u64).next_u64();
+            }
+        }
+        let roll = (z >> 11) as f64 / (1u64 << 53) as f64;
         let mut two = g.notes.len() >= 2;
         // Off the beat inside a run of sixteenths: the run's figure stays.
         let near = |j: usize| {
@@ -129,28 +146,26 @@ mod tests {
 
     #[test]
     fn strong_places_get_more_second_notes() {
-        let mut groups = Vec::new();
-        for bar in 0..400 {
-            for k in 0..4u16 {
-                groups.push(group(bar, k * BAR_SLOTS / 4, &[2]));
+        // A bar of quarter notes, over many seeds (one rhythm draws once).
+        let groups: Vec<Group> = (0..4u16)
+            .map(|k| group(0, k * BAR_SLOTS / 4, &[2]))
+            .collect();
+        let (mut first, mut others) = (0, 0);
+        for seed in 0..400 {
+            let got = doubles(seed, 8, &groups, &[0; 4]);
+            first += !got[0].is_empty() as usize;
+            others += got[1..].iter().filter(|d| !d.is_empty()).count();
+            for (g, d) in groups.iter().zip(&got) {
+                assert!(d.len() <= 1);
+                for d in d {
+                    assert_eq!(d.origin, 5);
+                    assert_eq!(d.key, g.notes[0].key);
+                }
             }
         }
-        let got = doubles(1, 8, &groups, &vec![0; groups.len()]);
-        let share = |p: usize| {
-            let at: Vec<usize> = (0..groups.len())
-                .filter(|&i| place(groups[i].slot) == p)
-                .collect();
-            at.iter().filter(|&&i| !got[i].is_empty()).count() as f64 / at.len() as f64
-        };
-        assert!((share(0) - 0.45).abs() < 0.07, "{}", share(0));
-        assert!((share(1) - 0.4).abs() < 0.05, "{}", share(1));
-        for (g, d) in groups.iter().zip(&got) {
-            assert!(d.len() <= 1);
-            for d in d {
-                assert_eq!(d.origin, 5);
-                assert_eq!(d.key, g.notes[0].key);
-            }
-        }
+        let (first, others) = (first as f64 / 400.0, others as f64 / 1200.0);
+        assert!((first - 0.45).abs() < 0.07, "{first}");
+        assert!((others - 0.4).abs() < 0.05, "{others}");
         // A group the trigger plan wants bigger gets what it lacks, each on
         // an origin of its own.
         let mut want = vec![0; groups.len()];
@@ -173,13 +188,34 @@ mod tests {
         assert!(!Arrange::parse("6k+pat+dbl").unwrap().for_part(keys).dbl);
         assert!(!Arrange::parse("8k+hand+dbl").unwrap().for_part(keys).dbl);
         let groups: Vec<Group> = (0..100).map(|b| group(b, 0, &[1])).collect();
-        let got = added_notes(&a, keys, &groups);
+        let got: Vec<Vec<Note>> = (1..20)
+            .flat_map(|s| added_notes(&Arrange { seed: s, ..a }, keys, &groups))
+            .collect();
         assert!(got.iter().flatten().any(|n| n.origin == 6));
         assert!(accents(&a, keys, &groups)
             .iter()
             .all(|x| *x == Accent::Keep));
         let plain = Arrange::parse("8k+pat+tl+voc+s3").unwrap();
         assert!(added_notes(&plain, keys, &groups).iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn a_passage_that_comes_back_gets_the_same_second_notes() {
+        // Eight sounds a bar, the bar played 40 times.
+        let mut groups = Vec::new();
+        for bar in 0..40 {
+            for k in 0..8u16 {
+                let mut g = group(bar, k * BAR_SLOTS / 8, &[(k % 7) as u8 + 1]);
+                g.notes[0].key = k + 1;
+                groups.push(g);
+            }
+        }
+        let got = doubles(2, 8, &groups, &vec![0; groups.len()]);
+        let first: Vec<usize> = got[8..16].iter().map(Vec::len).collect();
+        assert!(first.iter().any(|&n| n > 0));
+        for bar in got.chunks(8).skip(1) {
+            assert_eq!(bar.iter().map(Vec::len).collect::<Vec<_>>(), first);
+        }
     }
 
     #[test]
@@ -193,15 +229,19 @@ mod tests {
                 )
             })
             .collect();
-        let got = doubles(3, 8, &groups, &vec![0; groups.len()]);
-        assert!(got.iter().any(|d| !d.is_empty()));
-        for w in got.windows(2) {
-            assert!(w[0].is_empty() || w[1].is_empty());
+        let mut any = false;
+        for seed in 0..20 {
+            let got = doubles(seed, 8, &groups, &vec![0; groups.len()]);
+            any |= got.iter().any(|d| !d.is_empty());
+            for w in got.windows(2) {
+                assert!(w[0].is_empty() || w[1].is_empty());
+            }
+            // Inside the run only the beats get one.
+            for (g, d) in groups.iter().zip(&got).skip(1).take(groups.len() - 2) {
+                assert!(d.is_empty() || place(g.slot) <= 1);
+            }
         }
-        // Inside the run only the beats get one.
-        for (g, d) in groups.iter().zip(&got).skip(1) {
-            assert!(d.is_empty() || place(g.slot) <= 1);
-        }
+        assert!(any);
         // A chord leaves the group after it single, and none gets a third.
         let chords = vec![
             group(0, 0, &[1, 6]),

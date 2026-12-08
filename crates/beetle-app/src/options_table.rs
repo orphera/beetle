@@ -346,7 +346,6 @@ pub fn help(gfdm: &crate::arrange::ArrangeSetting, desc: &OptionDesc) -> &'stati
         PresetChoice::Named(Preset::Neural) => strings::HELP_ARRANGE_PRESET_NN(),
         PresetChoice::Named(Preset::NeuralRule) => strings::HELP_ARRANGE_PRESET_NNR(),
         PresetChoice::Named(Preset::Pattern) => strings::HELP_ARRANGE_PRESET_PAT(),
-        PresetChoice::Named(Preset::PatternLayer) => strings::HELP_ARRANGE_PRESET_LAYER(),
         PresetChoice::Custom => strings::HELP_ARRANGE_PRESET_CUSTOM(),
     }
 }
@@ -839,7 +838,6 @@ pub fn value(state: &AppState, id: OptionId) -> String {
                 PresetChoice::Named(Preset::Neural) => strings::VALUE_ARRANGE_NN(),
                 PresetChoice::Named(Preset::NeuralRule) => strings::VALUE_ARRANGE_NNR(),
                 PresetChoice::Named(Preset::Pattern) => strings::VALUE_ARRANGE_PAT(),
-                PresetChoice::Named(Preset::PatternLayer) => strings::VALUE_ARRANGE_LAYER(),
                 PresetChoice::Custom => strings::VALUE_ARRANGE_CUSTOM(),
             }
             .to_string()

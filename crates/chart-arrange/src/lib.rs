@@ -390,16 +390,13 @@ pub enum Preset {
     /// The neural arrangement with the rule costs mixed in (`nn+rule`).
     NeuralRule,
     /// Chunk by chunk (`pat`, B47): repeated sounds keep their lanes, new
-    /// ones take a pattern.
+    /// ones take a pattern, busy ones a figure of the vocabulary (`voc`,
+    /// B55); on 8K the trigger layer and accent doubles (`tl`, `dbl`, B54).
     Pattern,
-    /// `Pattern` with the pattern vocabulary (`voc`, B55) and, on 8K, the
-    /// trigger layer and accent doubles (`tl`, `dbl`, B54).
-    PatternLayer,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 9] = [
-        Preset::PatternLayer,
+    pub const ALL: [Preset; 8] = [
         Preset::Pattern,
         Preset::Flow,
         Preset::Song,
@@ -421,7 +418,6 @@ impl Preset {
             Preset::Neural => "nn",
             Preset::NeuralRule => "nnr",
             Preset::Pattern => "pat",
-            Preset::PatternLayer => "layer",
         }
     }
 
@@ -483,11 +479,6 @@ impl Preset {
                 ..Default::default()
             },
             Preset::Pattern => Arrange {
-                lanes,
-                pat: true,
-                ..Default::default()
-            },
-            Preset::PatternLayer => Arrange {
                 lanes,
                 pat: true,
                 tl: true,
@@ -2708,6 +2699,21 @@ mod tests {
         assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
         assert_eq!(Preset::Session.arrange(6).mix, 5);
         assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn7");
+        // Patterns: the vocabulary, and on 8K keyboard charts the trigger
+        // layer and accent doubles.
+        let keys = Source::Keys { lanes: 8 };
+        assert_eq!(
+            Preset::Pattern.arrange(8).for_part(keys).key(),
+            "8k+pat+tl+voc+dbl"
+        );
+        assert_eq!(
+            Preset::Pattern.arrange(6).for_part(keys).key(),
+            "6k+pat+voc"
+        );
+        assert_eq!(
+            Preset::Pattern.arrange(8).for_part(Source::Drums).key(),
+            "8k+pat+tl+voc"
+        );
     }
 
     #[test]

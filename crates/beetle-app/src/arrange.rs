@@ -29,7 +29,7 @@ pub enum PresetChoice {
 }
 
 impl PresetChoice {
-    pub const ORDER: [PresetChoice; 11] = [
+    pub const ORDER: [PresetChoice; 10] = [
         PresetChoice::Auto,
         PresetChoice::Named(Preset::Flow),
         PresetChoice::Named(Preset::Alternate),
@@ -39,7 +39,6 @@ impl PresetChoice {
         PresetChoice::Named(Preset::Neural),
         PresetChoice::Named(Preset::NeuralRule),
         PresetChoice::Named(Preset::Pattern),
-        PresetChoice::Named(Preset::PatternLayer),
         PresetChoice::Custom,
     ];
 

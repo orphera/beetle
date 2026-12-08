@@ -803,7 +803,6 @@ fn pick_triggers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Preset;
 
     /// A keyboard chart: a bar of eight sixteenths on rising lanes with key
     /// sounds `base..`, then chords; the same two bars again.
@@ -1103,8 +1102,10 @@ mod tests {
     #[test]
     fn voc_is_its_own_key() {
         let a = Arrange {
+            lanes: 8,
+            pat: true,
             voc: true,
-            ..Preset::Pattern.arrange(8)
+            ..Default::default()
         };
         assert_eq!(a.key(), "8k+pat+voc");
         assert_eq!(
@@ -1115,8 +1116,12 @@ mod tests {
 
     #[test]
     fn key_round_trips() {
-        let a = Preset::Pattern.arrange(8);
-        let a = Arrange { seed: 5, ..a };
+        let a = Arrange {
+            lanes: 8,
+            pat: true,
+            seed: 5,
+            ..Default::default()
+        };
         assert_eq!(a.key(), "8k+pat+s5");
         assert_eq!(Arrange::parse(&a.key()), Some(a.for_part(Source::Drums)));
     }
