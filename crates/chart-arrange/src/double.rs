@@ -16,6 +16,10 @@
 //! with it they are 10%, jumpstreams 32% (DJMAX 34%), and 45% of the groups
 //! have two notes or more (DJMAX 50%: on the beats within a point, off them
 //! 45% and 15% against 51% and 25%).
+//!
+//! The groups the trigger plan puts on both triggers (`trigger::both_hits`,
+//! `Style::Both`) always get one, a group of two notes too: the second
+//! trigger takes it, and a note stays on the main lanes.
 
 use crate::{Group, Note, SplitMix64, BAR_SLOTS};
 
@@ -45,8 +49,9 @@ fn place(slot: u16) -> usize {
 }
 
 /// The second note each group gets, if any, for a keyboard chart of
-/// `lanes` origins.
-pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group]) -> Vec<Option<Note>> {
+/// `lanes` origins. A single note in a group `both` names always gets one
+/// (for the other trigger, `trigger::both_hits`).
+pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group], both: &[bool]) -> Vec<Option<Note>> {
     let mut out = vec![None; groups.len()];
     let mut rng = SplitMix64::new(seed ^ 0x6462_6c00);
     // The last group with notes, and whether it had two or more.
@@ -71,15 +76,13 @@ pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group]) -> Vec<Option<Note
                 .find(|&j| !groups[j].notes.is_empty())
                 .is_some_and(near);
         let p = place(g.slot);
-        if g.notes.len() == 1 && !quick_after_chord && !(in_run && p >= 2) && roll < DBL_CHANCE[p] {
+        let by_chance = !(quick_after_chord || in_run && p >= 2) && roll < DBL_CHANCE[p];
+        if (g.notes.len() == 1 && (both[i] || by_chance)) || (g.notes.len() == 2 && both[i]) {
             let n = g.notes[0];
             let mut o = lanes.saturating_sub(1).saturating_sub(n.origin);
-            if o == n.origin {
-                o = if o + 1 < lanes {
-                    o + 1
-                } else {
-                    o.saturating_sub(1)
-                };
+            // Not on an origin the group has: beside it, toward the middle.
+            while g.notes.iter().any(|m| m.origin == o) {
+                o = if o + 1 < lanes { o + 1 } else { 0 };
             }
             out[i] = Some(Note {
                 origin: o,
@@ -126,7 +129,7 @@ mod tests {
                 groups.push(group(bar, k * BAR_SLOTS / 4, &[2]));
             }
         }
-        let got = doubles(1, 8, &groups);
+        let got = doubles(1, 8, &groups, &vec![false; groups.len()]);
         let share = |p: usize| {
             let at: Vec<usize> = (0..groups.len())
                 .filter(|&i| place(groups[i].slot) == p)
@@ -175,7 +178,7 @@ mod tests {
                 )
             })
             .collect();
-        let got = doubles(3, 8, &groups);
+        let got = doubles(3, 8, &groups, &vec![false; groups.len()]);
         assert!(got.iter().any(Option::is_some));
         for w in got.windows(2) {
             assert!(!(w[0].is_some() && w[1].is_some()));
@@ -191,11 +194,11 @@ mod tests {
             group(0, 120, &[1, 2]),
         ];
         for _ in 0..50 {
-            assert_eq!(doubles(7, 8, &chords), vec![None, None, None]);
+            assert_eq!(doubles(7, 8, &chords, &[false; 3]), vec![None, None, None]);
         }
         // The middle origin of an odd chart goes beside itself.
         let mid: Vec<Group> = (0..200).map(|b| group(b, 0, &[3])).collect();
-        let got = doubles(5, 7, &mid);
+        let got = doubles(5, 7, &mid, &[false; 200]);
         assert!(got.iter().flatten().all(|n| n.origin == 4));
     }
 }

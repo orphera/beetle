@@ -51,7 +51,7 @@
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
-//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `accents`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row |
+//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `accents`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -1392,7 +1392,11 @@ pub fn accents(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Accent> {
     if let Source::Keys { lanes } = kind {
         let a = a.for_part(kind);
         if a.dbl {
-            for (o, d) in out.iter_mut().zip(double::doubles(a.seed, lanes, groups)) {
+            let both = trigger::both_hits(kind, groups);
+            for (o, d) in out
+                .iter_mut()
+                .zip(double::doubles(a.seed, lanes, groups, &both))
+            {
                 if let Some(n) = d {
                     *o = Accent::Double(n);
                 }
@@ -1649,7 +1653,7 @@ pub fn arrange_with_sounds(
     let a = resolve(a, kind, groups);
     if a.tl && a.voc && a.pat {
         // B54 T4: the trigger layer first, the main lanes around it.
-        let fixed = trigger::plan(kind, groups);
+        let fixed = trigger::plan(kind, groups, a.dbl);
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
         let mut lanes = pattern::arrange(&a, kind, jack, groups, Some(&fixed));
         trigger::lend_to_runs(groups, &mut lanes);
