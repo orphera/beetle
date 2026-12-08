@@ -19,7 +19,7 @@
 use beetle_core::{
     BmsChart, ChartId, Lane, NoteEvent, NoteType, PlayMode, SongMetadata, TimingModel,
 };
-use chart_arrange::{Arrange, Group, Note, Source, BAR_SLOTS};
+use chart_arrange::{Accent, Arrange, Group, Note, Source, BAR_SLOTS};
 
 /// The lanes of a chart of `mode`, left to right, as the arranger sees
 /// them.
@@ -190,7 +190,7 @@ pub fn arrange_chart(
 
     // Notes at one time are one group.
     let mut groups: Vec<Group> = Vec::new();
-    let mut members: Vec<Vec<usize>> = Vec::new();
+    let mut members: Vec<Vec<Option<usize>>> = Vec::new();
     for it in &items {
         if groups.last().is_none_or(|g| g.ms != it.ms) {
             let n = &chart.notes[it.index];
@@ -210,12 +210,20 @@ pub fn arrange_chart(
             g.accent = 2;
         }
         g.notes.push(it.note);
-        m.push(it.index);
+        m.push(Some(it.index));
     }
 
     let kind = Source::Keys {
         lanes: source.len() as u8,
     };
+    // `dbl`: second notes with no sound join their groups (`None` members).
+    let accents = chart_arrange::accents(a, kind, &groups);
+    for ((g, m), acc) in groups.iter_mut().zip(&mut members).zip(accents) {
+        if let Accent::Double(n) = acc {
+            g.notes.push(n);
+            m.push(None);
+        }
+    }
     let (lanes, sides) = chart_arrange::arrange_with_sides_and_sounds(
         a,
         kind,
@@ -228,18 +236,36 @@ pub fn arrange_chart(
     for sd in &sides {
         let (g, until) = (&groups[sd.group], &groups[sd.until]);
         let ms = g.ms as f64 + (until.ms - g.ms) as f64 * sd.frac;
-        side_end[members[sd.group][sd.note]] = Some(timing.time_to_beat(ms / 1000.0));
+        if let Some(i) = members[sd.group][sd.note] {
+            side_end[i] = Some(timing.time_to_beat(ms / 1000.0));
+        }
     }
 
     // Each note's new lane; `None` plays by itself.
     let mut placed: Vec<Option<Lane>> = vec![None; chart.notes.len()];
+    // The second notes that got a lane: where (a note of their group) and
+    // on which lane.
+    let mut added: Vec<(usize, Lane)> = Vec::new();
     for (m, lanes) in members.iter().zip(&lanes) {
         for (&i, lane) in m.iter().zip(lanes) {
-            placed[i] = lane.and_then(|l| target.get(l as usize).copied());
+            let lane = lane.and_then(|l| target.get(l as usize).copied());
+            match (i, lane) {
+                (Some(i), _) => placed[i] = lane,
+                (None, Some(lane)) => added.extend(m[0].map(|first| (first, lane))),
+                (None, None) => {}
+            }
         }
     }
     let mut out = chart.clone();
     out.notes.clear();
+    for (first, lane) in added {
+        out.notes.push(NoteEvent {
+            lane,
+            note_type: NoteType::Tap,
+            wav_id: None,
+            ..chart.notes[first].clone()
+        });
+    }
     for (i, n) in chart.notes.iter().enumerate() {
         match n.note_type {
             NoteType::Landmine => {}
@@ -451,6 +477,43 @@ mod tests {
             scratch.len() * 5
         );
         assert!(stray * 20 < others, "{stray} stray of {others}");
+    }
+
+    #[test]
+    fn dbl_adds_soundless_notes_beside_single_notes() {
+        // 16 bars of 7K quarter notes, one at a time.
+        let mut text = String::from("#BPM 150\n#WAV01 a.wav\n");
+        for bar in 1..=16 {
+            for (k, ch) in ["11", "12", "13", "14", "15", "18", "19"]
+                .iter()
+                .enumerate()
+            {
+                let cells: String = (0..4)
+                    .map(|i| if (i + bar) % 7 == k { "01" } else { "00" })
+                    .collect();
+                text += &format!("#{bar:03}{ch}:{cells}\n");
+            }
+        }
+        let chart = parse_bms(&text).unwrap();
+        let timing = TimingModel::from_chart(&chart);
+        let mode = chart.detect_play_mode();
+        let plain = Arrange::parse("8k+pat+tl+voc+s1").unwrap();
+        let dbl = Arrange::parse("8k+pat+tl+voc+dbl+s1").unwrap();
+        let before = arrange_chart(&chart, &timing, mode, Some(4), &plain, None).unwrap();
+        let after = arrange_chart(&chart, &timing, mode, Some(4), &dbl, None).unwrap();
+        assert_eq!(before.notes.len(), chart.notes.len());
+        let added: Vec<&NoteEvent> = after.notes.iter().filter(|n| n.wav_id.is_none()).collect();
+        assert!(added.len() >= 10, "{}", added.len());
+        assert_eq!(after.notes.len(), chart.notes.len() + added.len());
+        assert_eq!(after.total_notes_count, after.notes.len());
+        // Each beside a sounding note, on a lane of its own; the sounds are
+        // the chart's.
+        for n in &added {
+            assert_eq!(n.note_type, NoteType::Tap);
+            let at = |m: &&NoteEvent| m.measure == n.measure && m.fraction == n.fraction;
+            assert_eq!(after.notes.iter().filter(at).count(), 2);
+        }
+        assert_eq!(sounds(&after), sounds(&chart));
     }
 
     #[test]

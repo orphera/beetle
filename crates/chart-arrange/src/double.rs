@@ -1,0 +1,201 @@
+//! `dbl` (B54 accent doubles): 8K keyboard charts get second notes.
+//!
+//! DJMAX 8B puts two notes or more in half its groups; an IIDX chart
+//! arranged note for note keeps its own third (B54, B55). The gap is widest
+//! off the beat: on the bar's first beat 78% against 63%, other beats 68%
+//! against 49%, eighth off-beats 51% against 28%, the rest 25% against 10%.
+//! So a single note gets a second one, with no sound of its own, by chance
+//! by where it is in the bar, the stronger places more. The second note
+//! takes the mirrored origin, so the two land apart (often on two hands, or
+//! a trigger and a main lane).
+//!
+//! A group right after a quick one (a sixteenth or less) that has two notes
+//! stays single, and so does a note off the beat inside a run of sixteenths:
+//! the run keeps the figure `voc` lays it as. Without that, on IIDX
+//! `pat+tl+voc` the stairs fell from 14% of the groups to 8% (DJMAX 12%);
+//! with it they are 10%, jumpstreams 32% (DJMAX 34%), and 45% of the groups
+//! have two notes or more (DJMAX 50%: on the beats within a point, off them
+//! 45% and 15% against 51% and 25%).
+
+use crate::{Group, Note, SplitMix64, BAR_SLOTS};
+
+/// The chance a single note gets a second one: on the bar's first beat, on
+/// another beat, on an eighth off-beat, elsewhere.
+const DBL_CHANCE: [f64; 4] = [0.45, 0.4, 0.32, 0.15];
+/// Two groups this close (beats) are a sixteenth apart or less.
+const QUICK_BEATS: f64 = 0.27;
+
+fn beats(g: &Group) -> f64 {
+    g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64
+}
+
+/// Where a slot is: 0 the bar's first beat, 1 another beat, 2 an eighth
+/// off-beat, 3 elsewhere.
+fn place(slot: u16) -> usize {
+    let beat = BAR_SLOTS / 4;
+    if slot == 0 {
+        0
+    } else if slot.is_multiple_of(beat) {
+        1
+    } else if slot.is_multiple_of(beat / 2) {
+        2
+    } else {
+        3
+    }
+}
+
+/// The second note each group gets, if any, for a keyboard chart of
+/// `lanes` origins.
+pub(crate) fn doubles(seed: u64, lanes: u8, groups: &[Group]) -> Vec<Option<Note>> {
+    let mut out = vec![None; groups.len()];
+    let mut rng = SplitMix64::new(seed ^ 0x6462_6c00);
+    // The last group with notes, and whether it had two or more.
+    let mut last: Option<(f64, bool)> = None;
+    for (i, g) in groups.iter().enumerate() {
+        if g.notes.is_empty() || g.borrowed() {
+            continue;
+        }
+        let at = beats(g);
+        let quick_after_chord = last.is_some_and(|(b, two)| two && at - b <= QUICK_BEATS + 1e-6);
+        let roll = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+        let mut two = g.notes.len() >= 2;
+        // Off the beat inside a run of sixteenths: the run's figure stays.
+        let near = |j: usize| {
+            groups[j].notes.is_empty() || (beats(&groups[j]) - at).abs() <= QUICK_BEATS + 1e-6
+        };
+        let in_run = (0..i)
+            .rev()
+            .find(|&j| !groups[j].notes.is_empty())
+            .is_some_and(near)
+            && (i + 1..groups.len())
+                .find(|&j| !groups[j].notes.is_empty())
+                .is_some_and(near);
+        let p = place(g.slot);
+        if g.notes.len() == 1 && !quick_after_chord && !(in_run && p >= 2) && roll < DBL_CHANCE[p] {
+            let n = g.notes[0];
+            let mut o = lanes.saturating_sub(1).saturating_sub(n.origin);
+            if o == n.origin {
+                o = if o + 1 < lanes {
+                    o + 1
+                } else {
+                    o.saturating_sub(1)
+                };
+            }
+            out[i] = Some(Note {
+                origin: o,
+                ticks: 0,
+                hold_ms: 0,
+                from: None,
+                ..n
+            });
+            two = true;
+        }
+        last = Some((at, two));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(bar: u32, slot: u16, origins: &[u8]) -> Group {
+        Group {
+            ms: (bar as i64 * BAR_SLOTS as i64 + slot as i64) * 2,
+            bar,
+            slot,
+            accent: 0,
+            notes: origins
+                .iter()
+                .map(|&o| Note {
+                    origin: o,
+                    key: o as u16 + 1,
+                    ticks: 0,
+                    hold_ms: 0,
+                    from: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn strong_places_get_more_second_notes() {
+        let mut groups = Vec::new();
+        for bar in 0..400 {
+            for k in 0..4u16 {
+                groups.push(group(bar, k * BAR_SLOTS / 4, &[2]));
+            }
+        }
+        let got = doubles(1, 8, &groups);
+        let share = |p: usize| {
+            let at: Vec<usize> = (0..groups.len())
+                .filter(|&i| place(groups[i].slot) == p)
+                .collect();
+            at.iter().filter(|&&i| got[i].is_some()).count() as f64 / at.len() as f64
+        };
+        assert!((share(0) - 0.45).abs() < 0.07, "{}", share(0));
+        assert!((share(1) - 0.4).abs() < 0.05, "{}", share(1));
+        for (g, d) in groups.iter().zip(&got) {
+            if let Some(d) = d {
+                assert_eq!(d.origin, 5);
+                assert_eq!(d.key, g.notes[0].key);
+            }
+        }
+    }
+
+    #[test]
+    fn dbl_is_for_8k_keyboard_charts_and_comes_through_accents() {
+        use crate::{accents, Accent, Arrange, Source};
+        let a = Arrange::parse("8k+pat+tl+voc+dbl+s3").unwrap();
+        let keys = Source::Keys { lanes: 8 };
+        assert_eq!(a.for_part(keys).key(), "8k+pat+tl+voc+dbl+s3");
+        assert!(!a.for_part(Source::Strings).dbl);
+        assert!(!Arrange::parse("6k+pat+dbl").unwrap().for_part(keys).dbl);
+        assert!(!Arrange::parse("8k+hand+dbl").unwrap().for_part(keys).dbl);
+        let groups: Vec<Group> = (0..100).map(|b| group(b, 0, &[1])).collect();
+        let got = accents(&a, keys, &groups);
+        assert!(got
+            .iter()
+            .any(|x| matches!(x, Accent::Double(n) if n.origin == 6)));
+        assert!(got.iter().all(|x| !matches!(x, Accent::Trim(_))));
+        let plain = Arrange::parse("8k+pat+tl+voc+s3").unwrap();
+        assert!(accents(&plain, keys, &groups)
+            .iter()
+            .all(|x| *x == Accent::Keep));
+    }
+
+    #[test]
+    fn a_sixteenth_run_does_not_turn_into_chords() {
+        let groups: Vec<Group> = (0..4000u32)
+            .map(|i| {
+                group(
+                    i / 16,
+                    (i % 16) as u16 * BAR_SLOTS / 16,
+                    &[(i % 7) as u8 + 1],
+                )
+            })
+            .collect();
+        let got = doubles(3, 8, &groups);
+        assert!(got.iter().any(Option::is_some));
+        for w in got.windows(2) {
+            assert!(!(w[0].is_some() && w[1].is_some()));
+        }
+        // Inside the run only the beats get one.
+        for (g, d) in groups.iter().zip(&got).skip(1) {
+            assert!(d.is_none() || place(g.slot) <= 1);
+        }
+        // A chord leaves the group after it single, and none gets a third.
+        let chords = vec![
+            group(0, 0, &[1, 6]),
+            group(0, 60, &[3]),
+            group(0, 120, &[1, 2]),
+        ];
+        for _ in 0..50 {
+            assert_eq!(doubles(7, 8, &chords), vec![None, None, None]);
+        }
+        // The middle origin of an odd chart goes beside itself.
+        let mid: Vec<Group> = (0..200).map(|b| group(b, 0, &[3])).collect();
+        let got = doubles(5, 7, &mid);
+        assert!(got.iter().flatten().all(|n| n.origin == 4));
+    }
+}

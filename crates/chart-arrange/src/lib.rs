@@ -51,6 +51,7 @@
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
+//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `accents`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -72,6 +73,7 @@ pub const MAX_RUN: u8 = 6;
 /// Places in a bar `Group::slot` counts.
 pub const BAR_SLOTS: u16 = 960;
 
+mod double;
 mod nn;
 mod pattern;
 mod side;
@@ -126,6 +128,9 @@ pub struct Arrange {
     /// With `pat`: busy chunks laid as figures of the vocabulary, mirrored
     /// repeats, and (with `tl`) no quick jacks (`voc`, B55).
     pub voc: bool,
+    /// With `pat`, 8K keyboard charts: single notes sometimes get a second,
+    /// soundless note (`dbl`, B54, `accents`).
+    pub dbl: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -172,6 +177,7 @@ impl Arrange {
                 pat: true,
                 tl: self.tl && self.lanes == 8,
                 voc: self.voc,
+                dbl: self.dbl && self.lanes == 8 && matches!(kind, Source::Keys { .. }),
                 jack_ms: self.jack_ms,
                 seed: self.seed,
                 ..Default::default()
@@ -189,6 +195,7 @@ impl Arrange {
             };
         }
         self.voc = false;
+        self.dbl = false;
         if kind != Source::Strings {
             self.ln = false;
         }
@@ -260,6 +267,7 @@ impl Arrange {
             (self.ln, "ln"),
             (self.tl, "tl"),
             (self.voc, "voc"),
+            (self.dbl, "dbl"),
         ] {
             if on {
                 out += "+";
@@ -331,6 +339,7 @@ impl Arrange {
                 "ln" => a.ln = true,
                 "tl" => a.tl = true,
                 "voc" => a.voc = true,
+                "dbl" => a.dbl = true,
                 _ => {
                     if let Some(m) = p.strip_prefix("run") {
                         a.run = number(m).filter(|m| (2..=MAX_RUN as u64).contains(m))? as u8;
@@ -1374,9 +1383,23 @@ const EVEN_FILL: f64 = 0.7;
 /// group no more than two). Where that leaves a passage slow, single notes
 /// on the beats become two.
 ///
-/// Every group `Keep`s without both.
+/// `dbl` (8K keyboard charts with `pat`): single notes sometimes get a
+/// second (`double`), and nothing is trimmed.
+///
+/// Every group `Keep`s without these.
 pub fn accents(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Accent> {
     let mut out = vec![Accent::Keep; groups.len()];
+    if let Source::Keys { lanes } = kind {
+        let a = a.for_part(kind);
+        if a.dbl {
+            for (o, d) in out.iter_mut().zip(double::doubles(a.seed, lanes, groups)) {
+                if let Some(n) = d {
+                    *o = Accent::Double(n);
+                }
+            }
+        }
+        return out;
+    }
     if kind != Source::Strings || !(a.acc || a.even) {
         return out;
     }
@@ -2246,6 +2269,7 @@ mod tests {
             ln: true,
             tl: true,
             voc: true,
+            dbl: true,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),
@@ -2255,7 +2279,7 @@ mod tests {
         };
         assert_eq!(
             all.key(),
-            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+voc+j150+d90+run3+mix4+r9+s12345"
+            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+voc+dbl+j150+d90+run3+mix4+r9+s12345"
         );
         assert_eq!(Arrange::parse(&all.key()), Some(all));
     }

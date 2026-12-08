@@ -8,7 +8,7 @@
 //! the left trigger): one line a group, `<chart> <beat> <lanes>`, lanes
 //! 0..7 comma separated.
 
-use chart_arrange::{arrange, Group, Note, Preset, Source, BAR_SLOTS};
+use chart_arrange::{accents, arrange, Accent, Group, Note, Preset, Source, BAR_SLOTS};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -165,13 +165,17 @@ fn main() {
         (Preset::Pattern, true, false),
         (Preset::Pattern, false, true),
         (Preset::Pattern, true, true),
-    ];
-    for (preset, tl, voc) in runs {
+    ]
+    .map(|(p, tl, voc)| (p, tl, voc, false))
+    .into_iter()
+    .chain([(Preset::Pattern, true, true, true)]);
+    for (preset, tl, voc, dbl) in runs {
         let name = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             preset.name(),
             if tl { "+tl" } else { "" },
-            if voc { "+voc" } else { "" }
+            if voc { "+voc" } else { "" },
+            if dbl { "+dbl" } else { "" }
         );
         if only.as_ref().is_some_and(|o| !o.contains(&name)) {
             continue;
@@ -182,10 +186,20 @@ fn main() {
                 seed: i as u64 + 1,
                 tl,
                 voc,
+                dbl,
                 ..preset.arrange(8)
             };
-            let lanes = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
-            write(&mut text, i, *bpm, g, &lanes);
+            let kind = Source::Keys { lanes: 8 };
+            // `dbl`: the second notes join their groups (they have no sound).
+            let acc = accents(&a, kind, g);
+            let mut g = g.clone();
+            for (g, acc) in g.iter_mut().zip(acc) {
+                if let Accent::Double(n) = acc {
+                    g.notes.push(n);
+                }
+            }
+            let lanes = arrange(&a, kind, 120, &g);
+            write(&mut text, i, *bpm, &g, &lanes);
         }
         std::fs::write(out_dir.join(format!("{name}.txt")), text).unwrap();
         println!("{name}");
