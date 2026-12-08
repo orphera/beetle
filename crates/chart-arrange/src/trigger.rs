@@ -255,6 +255,265 @@ fn regularity(places: &[Vec<u32>]) -> f64 {
     }
 }
 
+// T3: the trigger patterns, laid over the lanes the other features chose.
+
+/// The left and right trigger lanes on 8K.
+const LEFT: u8 = 0;
+const RIGHT: u8 = 7;
+/// Voice hits at most this many beats apart are one stream.
+const STREAM_BEATS: f64 = 1.0;
+/// A stream of three hits or more at most this many beats apart is a
+/// trigger trill (DJMAX: sixteenths 72%, eighths 17%).
+const TRILL_BEATS: f64 = 0.5;
+/// Same-hand stairs: the trill's main note on the trigger's hand moves one
+/// lane at a time (DJMAX: by one lane 47%, the same lane 44%), outer lane
+/// first: `L+1 R+6 L+2 R+5 L+3 R+4 L+2 R+5`.
+const STAIR: [usize; 4] = [0, 1, 2, 1];
+
+/// How a trigger trill's groups are played (DJMAX 8B: trigger alone 41%,
+/// with a main note on the same hand 41%, on the other hand 14%).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// The main notes stay where they were.
+    Alone,
+    /// One main note goes on the trigger's own hand, in stairs.
+    SameHand,
+    /// One main note goes on the other hand, by the middle.
+    OtherHand,
+}
+
+/// A phrase's trill style, from its voice's rhythm: a phrase whose rhythm
+/// comes back is played the same way. Same-hand stairs a little more often
+/// than DJMAX has them: they are the part players like.
+fn style(rhythm: u64) -> Style {
+    match rhythm % 100 {
+        0..=49 => Style::SameHand,
+        50..=84 => Style::Alone,
+        _ => Style::OtherHand,
+    }
+}
+
+/// The voice's places in the phrase, as one number (FNV-1a).
+fn rhythm(groups: &[Group], ph: &Phrase, v: &Voice) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &gi in &v.groups {
+        let g = &groups[gi];
+        let place = (g.slot as u32 * GRID + BAR_SLOTS as u32 / 2) / BAR_SLOTS as u32;
+        for b in [g.bar - ph.first_bar, place] {
+            for byte in b.to_le_bytes() {
+                h = (h ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+    }
+    h
+}
+
+/// Where a group is, in beats (four to a bar).
+fn beats(g: &Group) -> f64 {
+    g.bar as f64 * 4.0 + g.slot as f64 * 4.0 / BAR_SLOTS as f64
+}
+
+fn other(side: u8) -> u8 {
+    if side == LEFT {
+        RIGHT
+    } else {
+        LEFT
+    }
+}
+
+/// A trigger's hand's main lanes, outer first.
+fn hand(side: u8) -> [u8; 3] {
+    if side == LEFT {
+        [1, 2, 3]
+    } else {
+        [6, 5, 4]
+    }
+}
+
+/// The lanes the group's notes other than `but` are on.
+fn used(lanes: &[Option<u8>], but: usize) -> u16 {
+    lanes
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k != but)
+        .filter_map(|(_, l)| *l)
+        .fold(0, |m, l| m | 1 << l)
+}
+
+/// Note `k` to a free main lane, the nearest to `toward` first; with none
+/// free it leaves the lanes and plays by itself.
+fn move_in(lanes: &mut [Option<u8>], k: usize, toward: u8) {
+    let busy = used(lanes, k);
+    lanes[k] = (1..=6u8)
+        .filter(|&l| busy & 1 << l == 0)
+        .min_by_key(|&l| ((l as i32 - toward as i32).abs(), l));
+}
+
+/// Lays the trigger layer (`tl`) over an 8K arrangement's `lanes`: in each
+/// phrase with a voice (`voices`), the voice's notes go to the triggers and
+/// the other notes leave them.
+///
+/// - Voice hits within `STREAM_BEATS` of each other are a stream. Three or
+///   more within `TRILL_BEATS` are a trigger trill, side to side, played by
+///   the phrase's `Style`. A slower stream whose gaps other groups of the
+///   phrase can fill (`fill`) is filled into a trill of `FILL_MIN` hits or
+///   more; otherwise it goes in pairs, `L L R R`.
+/// - A voice hit on a bar's first beat with another note there is both
+///   triggers together: that note takes the other side.
+/// - Each stream starts on the side the last trigger was not on.
+///
+/// Phrases with no voice keep no trigger: their notes on the outer lanes
+/// move in (or, with no lane free, play by themselves).
+pub fn lay(kind: Source, groups: &[Group], lanes: &mut [Vec<Option<u8>>]) {
+    let mut found = Vec::new();
+    let mut last = RIGHT;
+    for ph in voices(kind, groups) {
+        for &gi in &ph.groups {
+            for k in 0..lanes[gi].len() {
+                match lanes[gi][k] {
+                    Some(LEFT) => move_in(&mut lanes[gi], k, 1),
+                    Some(RIGHT) => move_in(&mut lanes[gi], k, 6),
+                    _ => {}
+                }
+            }
+        }
+        let Some(v) = &ph.voice else { continue };
+        let st = style(rhythm(groups, &ph, v));
+        // Each hit's group and the voice's note in it.
+        let hits: Vec<(usize, usize)> = v
+            .groups
+            .iter()
+            .filter_map(|&gi| {
+                let k = groups[gi].notes.iter().position(|n| {
+                    ids(kind, n.origin, n.key, &mut found);
+                    found.contains(&v.id)
+                })?;
+                Some((gi, k))
+            })
+            .collect();
+        let mut i = 0;
+        while i < hits.len() {
+            let mut j = i;
+            while j + 1 < hits.len()
+                && beats(&groups[hits[j + 1].0]) - beats(&groups[hits[j].0]) <= STREAM_BEATS + 1e-6
+            {
+                j += 1;
+            }
+            let quick = |run: &[(usize, usize)]| {
+                run.len() >= 3
+                    && run.windows(2).all(|w| {
+                        beats(&groups[w[1].0]) - beats(&groups[w[0].0]) <= TRILL_BEATS + 1e-6
+                    })
+            };
+            let filled;
+            let mut run = &hits[i..=j];
+            if !quick(run) {
+                if let Some(f) = fill(groups, &ph.groups, run).filter(|f| f.len() >= FILL_MIN) {
+                    filled = f;
+                    run = &filled;
+                }
+            }
+            let trill = quick(run);
+            let mut steps = [0usize; 2];
+            for (s, &(gi, k)) in run.iter().enumerate() {
+                let side = if trill || s % 2 == 0 {
+                    other(last)
+                } else {
+                    last
+                };
+                let n = &mut steps[(side == RIGHT) as usize];
+                place(
+                    &groups[gi],
+                    &mut lanes[gi],
+                    k,
+                    side,
+                    if trill { Some((st, *n)) } else { None },
+                );
+                *n += 1;
+                last = side;
+            }
+            i = j + 1;
+        }
+    }
+}
+
+/// A filled trill has at least this many hits.
+const FILL_MIN: usize = 4;
+
+/// A voice stream too slow for a trill, filled into one: between two voice
+/// hits more than `TRILL_BEATS` apart, groups of the phrase in between (the
+/// latest that is within `TRILL_BEATS` of the last, again and again) lend a
+/// note each, so every step is a trill's. `None` when a gap cannot be filled
+/// so. The note lent is the group's right-most in its own chart (the
+/// highest pitch, or the drum furthest right).
+fn fill(groups: &[Group], phrase: &[usize], run: &[(usize, usize)]) -> Option<Vec<(usize, usize)>> {
+    let mut out = vec![run[0]];
+    for w in run.windows(2) {
+        let (a, b) = (w[0].0, w[1].0);
+        let mut at = a;
+        while beats(&groups[b]) - beats(&groups[at]) > TRILL_BEATS + 1e-6 {
+            let from = phrase.partition_point(|&g| g <= at);
+            let next = phrase[from..]
+                .iter()
+                .take_while(|&&g| {
+                    g < b && beats(&groups[g]) - beats(&groups[at]) <= TRILL_BEATS + 1e-6
+                })
+                .last()
+                .copied()?;
+            let k =
+                (0..groups[next].notes.len()).max_by_key(|&k| (groups[next].notes[k].origin, k))?;
+            out.push((next, k));
+            at = next;
+        }
+        out.push(w[1]);
+    }
+    Some(out)
+}
+
+/// Puts note `k` (the voice's) of group `g` on the trigger `side`; `trill`
+/// its trill's style and how many hits this side has had in it.
+fn place(g: &Group, lanes: &mut [Option<u8>], k: usize, side: u8, trill: Option<(Style, usize)>) {
+    lanes[k] = Some(side);
+    // The main note that goes with it: one on the trigger's hand if any.
+    let mine = hand(side);
+    let partner = (0..lanes.len()).filter(|&q| q != k).max_by_key(|&q| {
+        (
+            lanes[q].is_some_and(|l| mine.contains(&l)),
+            lanes[q].is_some(),
+            std::cmp::Reverse(q),
+        )
+    });
+    let Some(p) = partner else { return };
+    if g.slot == 0 {
+        lanes[p] = Some(other(side));
+        return;
+    }
+    let target = match trill {
+        Some((Style::SameHand, n)) => mine[STAIR[n % STAIR.len()]],
+        Some((Style::OtherHand, n)) => hand(other(side))[2 - n % 2],
+        _ => return,
+    };
+    if lanes[p] != Some(target) {
+        if let Some(q) = (0..lanes.len()).find(|&q| q != p && lanes[q] == Some(target)) {
+            lanes[q] = lanes[p];
+            if lanes[q].is_none() {
+                move_in(lanes, q, hand(other(side))[1]);
+            }
+        }
+        lanes[p] = Some(target);
+    }
+    // The trigger hidden under all three keys of its hand: one goes to the
+    // other hand.
+    let busy = used(lanes, usize::MAX);
+    if crate::hides(8, busy, 0) {
+        if let Some(q) = (0..lanes.len())
+            .find(|&q| q != p && q != k && lanes[q].is_some_and(|l| mine.contains(&l)))
+        {
+            move_in(lanes, q, hand(other(side))[2]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,5 +683,242 @@ mod tests {
         let p = voices(Source::Keys { lanes: 8 }, &chart(&n));
         let a = p[0].voice.as_ref().unwrap().id;
         assert_eq!(p[1].voice.as_ref().unwrap().id, a);
+    }
+
+    /// Eight bars: key 9 on the off-beat sixteenths (a trill's rhythm), a
+    /// melody note with each and on the beats.
+    fn trill_chart() -> Vec<Group> {
+        let mut n = Vec::new();
+        for bar in 0..8u32 {
+            for s in 0..16u16 {
+                let mut ns = Vec::new();
+                if s % 2 == 1 {
+                    ns.push(note(3, 9));
+                }
+                ns.push(note(5, 100 + s));
+                n.push((bar, s, ns));
+            }
+        }
+        chart(&n)
+    }
+
+    /// Lanes as a plain arrangement might give: the melody across the main
+    /// lanes, key 9 on lane 4, the bar's first group on the left trigger.
+    fn base(groups: &[Group]) -> Vec<Vec<Option<u8>>> {
+        groups
+            .iter()
+            .map(|g| {
+                g.notes
+                    .iter()
+                    .map(|n| match n.key {
+                        9 => Some(4),
+                        _ if g.slot == 0 => Some(0),
+                        k => Some(1 + (k % 3) as u8),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_sixteenth_voice_becomes_a_trigger_trill() {
+        let groups = trill_chart();
+        let mut lanes = base(&groups);
+        lay(Source::Keys { lanes: 8 }, &groups, &mut lanes);
+        let mut sides = Vec::new();
+        for (g, l) in groups.iter().zip(&lanes) {
+            // No two notes on one lane.
+            let on: Vec<u8> = l.iter().flatten().copied().collect();
+            let mut d = on.clone();
+            d.sort_unstable();
+            d.dedup();
+            assert_eq!(d.len(), on.len(), "{l:?}");
+            for (n, lane) in g.notes.iter().zip(l) {
+                if n.key == 9 {
+                    assert!(matches!(lane, Some(0) | Some(7)), "the voice on a trigger");
+                    sides.push(lane.unwrap());
+                } else {
+                    // The melody keeps off the triggers.
+                    assert!(lane.is_some_and(|x| (1..=6).contains(&x)), "{l:?}");
+                }
+            }
+        }
+        // Side to side within each bar's trill.
+        for w in sides.chunks(8) {
+            assert!(w.windows(2).all(|p| p[0] != p[1]), "{w:?}");
+        }
+        // The same rhythm in both phrases: the same style, the same lanes.
+        assert_eq!(lanes[..64], lanes[64..]);
+    }
+
+    #[test]
+    fn same_hand_stairs_go_with_the_trigger() {
+        let groups = trill_chart();
+        let mut lanes = base(&groups);
+        // Every trill step's main note on the trigger's hand, in stairs.
+        let mut pairs = Vec::new();
+        for (gi, g) in groups.iter().enumerate() {
+            if g.notes.len() == 2 {
+                let mut l = lanes[gi].clone();
+                place(
+                    g,
+                    &mut l,
+                    0,
+                    if pairs.len() % 2 == 0 { LEFT } else { RIGHT },
+                    Some((Style::SameHand, pairs.len() / 2)),
+                );
+                pairs.push((l[0].unwrap(), l[1].unwrap()));
+                lanes[gi] = l;
+            }
+            if pairs.len() == 8 {
+                break;
+            }
+        }
+        assert_eq!(
+            pairs,
+            vec![
+                (0, 1),
+                (7, 6),
+                (0, 2),
+                (7, 5),
+                (0, 3),
+                (7, 4),
+                (0, 2),
+                (7, 5)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_phrase_without_a_voice_has_no_triggers() {
+        // Scattered keys: no voice; the base's outer notes move in.
+        let n: Vec<_> = (0..4u32)
+            .flat_map(|bar| {
+                (0..8u16).map(move |s| (bar, s * 2, vec![note(2, (bar * 8 + s as u32) as u16)]))
+            })
+            .collect();
+        let groups = chart(&n);
+        let mut lanes: Vec<Vec<Option<u8>>> = groups.iter().map(|_| vec![Some(7)]).collect();
+        lay(Source::Keys { lanes: 8 }, &groups, &mut lanes);
+        assert!(lanes
+            .iter()
+            .flatten()
+            .all(|l| l.is_some_and(|x| (1..=6).contains(&x))));
+    }
+
+    #[test]
+    fn slow_voices_go_in_pairs_and_bars_open_on_both_triggers() {
+        // Key 9 on the off-beat eighths (a beat apart: pairs), with a melody
+        // note on each beat; the bar's first beat has the melody and key 9.
+        let mut n = Vec::new();
+        for bar in 0..4u32 {
+            for s in (0..16u16).step_by(2) {
+                let mut ns = vec![note(5, 100 + s)];
+                if s % 4 == 2 || s == 0 {
+                    ns.push(note(3, 9));
+                }
+                n.push((bar, s, ns));
+            }
+        }
+        let groups = chart(&n);
+        let mut lanes = base(&groups);
+        lay(Source::Keys { lanes: 8 }, &groups, &mut lanes);
+        let first = &lanes[0];
+        let mut both: Vec<u8> = first.iter().flatten().copied().collect();
+        both.sort_unstable();
+        assert_eq!(both, vec![0, 7], "both triggers on the bar's first beat");
+    }
+
+    #[test]
+    fn a_slow_voice_is_filled_into_a_trill_by_the_notes_between() {
+        // Key 9 on the off-beat eighths (a beat apart), a melody note on
+        // every beat between: the melody fills the gaps, an eighth trill.
+        let mut n = Vec::new();
+        for bar in 0..4u32 {
+            for s in (0..16u16).step_by(2) {
+                let ns = if s % 4 == 2 {
+                    vec![note(3, 9)]
+                } else {
+                    vec![note(5, 100 + s), note(1, 200 + s)]
+                };
+                n.push((bar, s, ns));
+            }
+        }
+        let groups = chart(&n);
+        let mut lanes = base(&groups);
+        lay(Source::Keys { lanes: 8 }, &groups, &mut lanes);
+        // One trigger in every group but a bar's first (both triggers), side
+        // to side.
+        for bar in lanes.chunks(8) {
+            let sides: Vec<u8> = bar[1..]
+                .iter()
+                .map(|l| {
+                    let t: Vec<u8> = l
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .filter(|&x| x == 0 || x == 7)
+                        .collect();
+                    assert_eq!(t.len(), 1, "{l:?}");
+                    t[0]
+                })
+                .collect();
+            assert!(sides.windows(2).all(|p| p[0] != p[1]), "{sides:?}");
+        }
+        // The lent note is the right-most of its group (origin 5); the other
+        // stays on a main lane.
+        for (g, l) in groups.iter().zip(&lanes) {
+            if g.notes.len() == 2 && g.slot != 0 {
+                assert!(matches!(l[0], Some(0) | Some(7)));
+                assert!(l[1].is_some_and(|x| (1..=6).contains(&x)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_with_nothing_to_fill_it_stays_in_pairs() {
+        // Key 9 alone on the off-beat eighths, a beat apart: nothing between.
+        let mut n = Vec::new();
+        for bar in 0..4u32 {
+            for s in (2..16u16).step_by(4) {
+                n.push((bar, s, vec![note(3, 9)]));
+            }
+            n.push((bar, 0, vec![note(5, 50 + bar as u16)]));
+        }
+        n.sort_by_key(|x| (x.0, x.1));
+        let groups = chart(&n);
+        let p = voices(Source::Keys { lanes: 8 }, &groups);
+        assert!(p[0].voice.is_some());
+        let run: Vec<(usize, usize)> = (0..groups.len())
+            .filter(|&i| groups[i].slot != 0)
+            .map(|i| (i, 0))
+            .collect();
+        assert_eq!(fill(&groups, &p[0].groups, &run[..4]), None);
+    }
+
+    #[test]
+    fn the_layer_is_a_feature_of_8k_only() {
+        let a = crate::Arrange::parse("8k+pat+tl").unwrap();
+        assert_eq!(a.for_part(Source::Keys { lanes: 8 }).key(), "8k+pat+tl");
+        let a = crate::Arrange::parse("6k+pat+tl").unwrap();
+        assert_eq!(a.for_part(Source::Keys { lanes: 8 }).key(), "6k+pat");
+        // Without it the arrangement is as before.
+        let groups = trill_chart();
+        let plain = crate::arrange(
+            &crate::Arrange::parse("8k+pat").unwrap(),
+            Source::Keys { lanes: 8 },
+            120,
+            &groups,
+        );
+        let layered = crate::arrange(
+            &crate::Arrange::parse("8k+pat+tl").unwrap(),
+            Source::Keys { lanes: 8 },
+            120,
+            &groups,
+        );
+        assert_ne!(plain, layered);
+        let mut again = plain.clone();
+        lay(Source::Keys { lanes: 8 }, &groups, &mut again);
+        assert_eq!(again, layered);
     }
 }

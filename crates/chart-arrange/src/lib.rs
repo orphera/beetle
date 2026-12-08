@@ -49,6 +49,7 @@
 //! | `rule` | with `nn7`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
 //! | `sect` | the song in phrases of four bars (B45): drums are not searched: each drum keeps its own lane through the song and the one beside it for a quick hit again (`sect_drums`); 8K cymbals are triggers (`trig`) only on a phrase's first beat in its calmest phrases, on the half bars in the middle ones, everywhere in the loudest; other parts get the triggers so, through the search; a drum fill at a phrase's end runs across the lanes left to right. Returning bars are not turned (`vary`) |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
+//! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -118,6 +119,9 @@ pub struct Arrange {
     /// Guitar and bass: a note whose sound is held long becomes a long note
     /// (`ln`); `auto` turns it on for them.
     pub ln: bool,
+    /// 8K: the triggers are a layer of their own (`tl`, B54, `trigger`):
+    /// laid over the other features' lanes.
+    pub tl: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -162,6 +166,7 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 pat: true,
+                tl: self.tl && self.lanes == 8,
                 jack_ms: self.jack_ms,
                 seed: self.seed,
                 ..Default::default()
@@ -172,6 +177,7 @@ impl Arrange {
                 lanes: self.lanes,
                 nn: true,
                 rule: self.rule,
+                tl: self.tl && self.lanes == 8,
                 jack_ms: self.jack_ms.filter(|_| self.rule),
                 seed: self.seed,
                 ..Default::default()
@@ -201,6 +207,7 @@ impl Arrange {
         if self.lanes != 8 {
             self.edge = false;
             self.trig = false;
+            self.tl = false;
         }
         if self.trig {
             self.edge = false;
@@ -245,6 +252,7 @@ impl Arrange {
             (self.flip, "flip"),
             (self.sect, "sect"),
             (self.ln, "ln"),
+            (self.tl, "tl"),
         ] {
             if on {
                 out += "+";
@@ -314,6 +322,7 @@ impl Arrange {
                 "flip" => a.flip = true,
                 "sect" => a.sect = true,
                 "ln" => a.ln = true,
+                "tl" => a.tl = true,
                 _ => {
                     if let Some(m) = p.strip_prefix("run") {
                         a.run = number(m).filter(|m| (2..=MAX_RUN as u64).contains(m))? as u8;
@@ -1607,6 +1616,23 @@ pub fn arrange_with_sounds(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
+    let mut lanes = arrange_base(&a, kind, jack_ms, groups, sounds);
+    if a.tl {
+        trigger::lay(kind, groups, &mut lanes);
+    }
+    lanes
+}
+
+/// `arrange_with_sounds` for a resolved arrangement, before the trigger
+/// layer (`tl`).
+fn arrange_base(
+    a: &Arrange,
+    kind: Source,
+    jack_ms: u16,
+    groups: &[Group],
+    sounds: Option<&Sounds>,
+) -> Vec<Vec<Option<u8>>> {
+    let a = *a;
     if a.pat {
         return pattern::arrange(&a, kind, a.jack_ms.unwrap_or(jack_ms) as f64, groups);
     }
@@ -2198,6 +2224,7 @@ mod tests {
             nn: false,
             rule: false,
             ln: true,
+            tl: true,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),
@@ -2207,7 +2234,7 @@ mod tests {
         };
         assert_eq!(
             all.key(),
-            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+j150+d90+run3+mix4+r9+s12345"
+            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+j150+d90+run3+mix4+r9+s12345"
         );
         assert_eq!(Arrange::parse(&all.key()), Some(all));
     }

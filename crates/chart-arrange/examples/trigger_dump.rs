@@ -148,23 +148,30 @@ fn main() {
         write(&mut human, i, *bpm, g, &own);
     }
     std::fs::write(out_dir.join("human.txt"), human).unwrap();
-    for preset in [
-        Preset::Flow,
-        Preset::Song,
-        Preset::Neural,
-        Preset::NeuralRule,
-        Preset::Pattern,
-    ] {
+    // Each preset, and some with the trigger layer (`tl`, B54).
+    let runs = [
+        (Preset::Flow, false),
+        (Preset::Song, false),
+        (Preset::Neural, false),
+        (Preset::NeuralRule, false),
+        (Preset::Pattern, false),
+        (Preset::Flow, true),
+        (Preset::NeuralRule, true),
+        (Preset::Pattern, true),
+    ];
+    for (preset, tl) in runs {
         let mut text = String::new();
         for (i, (g, bpm)) in charts.iter().enumerate() {
             let a = chart_arrange::Arrange {
                 seed: i as u64 + 1,
+                tl,
                 ..preset.arrange(8)
             };
             let lanes = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
             write(&mut text, i, *bpm, g, &lanes);
         }
-        std::fs::write(out_dir.join(format!("{}.txt", preset.name())), text).unwrap();
-        println!("{}", preset.name());
+        let name = format!("{}{}", preset.name(), if tl { "+tl" } else { "" });
+        std::fs::write(out_dir.join(format!("{name}.txt")), text).unwrap();
+        println!("{name}");
     }
 }
