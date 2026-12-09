@@ -52,6 +52,7 @@
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
 //! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `added_notes`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger and, by run, nothing, a chord of one note a hand (25, 16, 34...) or a one-note stair on the main lanes under it |
+//! | `orig` | the original's lanes carried over (`orig`): a 7 key chart onto 6 or 8 lanes, a 5 key chart onto 6, each key keeping its place among the others, under one map for the chart (neighbour keys share a lane); a clash moves to the nearest free lane. On 8 lanes the triggers are a layer: the scratch, a chord's outermost key, both on a big chord on a strong beat. Other charts and 4 lanes are laid as `cp`. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `cp` | lanes copied from hand-made charts a bar, half, quarter or eighth at a time (`copy`, after TCP): the piece with the same places and note counts, going on from the last copy where it can; needs a library (`copy::install`), else laid as `pat`. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -77,6 +78,7 @@ pub const BAR_SLOTS: u16 = 960;
 pub mod copy;
 mod double;
 mod nn;
+mod orig;
 mod pattern;
 mod side;
 pub mod sound;
@@ -135,6 +137,9 @@ pub struct Arrange {
     pub dbl: bool,
     /// Lanes copied from hand-made charts (`cp`, `copy`).
     pub copy: bool,
+    /// The original's lanes carried over (`orig`, `orig`): 7 keys to 6 or
+    /// 8 lanes, 5 keys to 6; other charts are copied (`copy`).
+    pub orig: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -172,6 +177,15 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 auto: true,
+                ..Default::default()
+            };
+        }
+        if self.orig {
+            return Arrange {
+                lanes: self.lanes,
+                orig: true,
+                jack_ms: self.jack_ms,
+                seed: self.seed,
                 ..Default::default()
             };
         }
@@ -257,6 +271,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
+            (self.orig, "orig"),
             (self.copy, "cp"),
             (self.pat, "pat"),
             (self.nn, "nn7"),
@@ -304,7 +319,13 @@ impl Arrange {
             out += &format!("+r{}", self.noise);
         }
         if self.seed != 0
-            && (self.noise > 0 || self.vary || self.fig || self.nn || self.pat || self.copy)
+            && (self.noise > 0
+                || self.vary
+                || self.fig
+                || self.nn
+                || self.pat
+                || self.copy
+                || self.orig)
         {
             out += &format!("+s{}", self.seed);
         }
@@ -336,6 +357,7 @@ impl Arrange {
                 "rule" => a.rule = true,
                 "pat" => a.pat = true,
                 "cp" => a.copy = true,
+                "orig" => a.orig = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -412,10 +434,13 @@ pub enum Preset {
     Pattern,
     /// Lanes copied from hand-made charts (`cp`).
     Copy,
+    /// The original's lanes carried over (`orig`).
+    Original,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 9] = [
+    pub const ALL: [Preset; 10] = [
+        Preset::Original,
         Preset::Copy,
         Preset::Pattern,
         Preset::Flow,
@@ -439,6 +464,7 @@ impl Preset {
             Preset::NeuralRule => "nnr",
             Preset::Pattern => "pat",
             Preset::Copy => "cp",
+            Preset::Original => "orig",
         }
     }
 
@@ -502,6 +528,11 @@ impl Preset {
             Preset::Copy => Arrange {
                 lanes,
                 copy: true,
+                ..Default::default()
+            },
+            Preset::Original => Arrange {
+                lanes,
+                orig: true,
                 ..Default::default()
             },
             Preset::Pattern => Arrange {
@@ -1712,6 +1743,16 @@ fn arrange_base(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = *a;
+    if a.orig {
+        let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
+        if let Some(lanes) = orig::arrange(&a, kind, jack, groups) {
+            return lanes;
+        }
+        if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
+            return lanes;
+        }
+        return pattern::arrange(&a, kind, jack, groups, None);
+    }
     if a.copy {
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
         if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
@@ -2314,6 +2355,7 @@ mod tests {
             voc: true,
             dbl: true,
             copy: false,
+            orig: false,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),

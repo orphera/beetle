@@ -121,9 +121,78 @@ struct Tally {
     /// Single notes whose sound is the single note before's, on its lane:
     /// [on it, of] by the gap: a 16th or less, an 8th, a quarter, more.
     by_gap: [[usize; 2]; 4],
+    /// Notes with no lane (they play by themselves), of all.
+    unplaced: usize,
+    all: usize,
+    /// Per chart: the left hand's share of the notes (triggers by side), the busiest main
+    /// lane's share, the triggers' share of the notes (8 lanes).
+    left: Vec<f64>,
+    busiest: Vec<f64>,
+    trig: Vec<f64>,
+    /// 8 lanes: four-bar windows with trigger notes, and those with both.
+    windows: usize,
+    both_sides: usize,
+    /// Notes on a lane hit an eighth or sooner before (all placed notes,
+    /// as `scratch/review/djmax_modes.py` counts them).
+    near_jacks: usize,
+}
+
+/// Where the lanes go, against DJMAX's hand-made charts (`scratch/review`).
+fn layout(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
+    let trig = |l: u8| n == 8 && (l == 0 || l == 7);
+    let half = if n == 8 { 4 } else { n / 2 };
+    let mut per = [0usize; 8];
+    let (mut tr, mut placed, mut left) = (0usize, 0usize, 0usize);
+    let mut last = [i64::MIN / 2; 8];
+    let mut win: std::collections::BTreeMap<u32, [bool; 2]> = Default::default();
+    let first = groups.first().map_or(0, |g| g.bar);
+    for (g, ls) in groups.iter().zip(lanes) {
+        let at = g.bar as i64 * BAR_SLOTS as i64 + g.slot as i64;
+        for l in ls {
+            t.all += 1;
+            let Some(l) = *l else {
+                t.unplaced += 1;
+                continue;
+            };
+            placed += 1;
+            left += (l < half) as usize;
+            t.near_jacks += (at - last[l as usize] <= BAR_SLOTS as i64 / 8) as usize;
+            if trig(l) {
+                tr += 1;
+                let w = win.entry((g.bar - first) / 4).or_default();
+                w[(l == 7) as usize] = true;
+            } else {
+                per[l as usize] += 1;
+            }
+            last[l as usize] = at;
+        }
+    }
+    let main: usize = per.iter().sum();
+    if main > 0 {
+        t.left.push(left as f64 / placed as f64);
+        t.busiest
+            .push(*per.iter().max().unwrap_or(&0) as f64 / main as f64);
+    }
+    if n == 8 && placed > 0 {
+        t.trig.push(tr as f64 / placed as f64);
+        t.windows += win.len();
+        t.both_sides += win.values().filter(|w| w[0] && w[1]).count();
+    }
+}
+
+/// The 10th, 50th and 90th percentiles of `v`, in percent.
+fn spread(v: &[f64]) -> (f64, f64, f64) {
+    if v.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let mut v = v.to_vec();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let at = |q: f64| 100.0 * v[((v.len() - 1) as f64 * q).round() as usize];
+    (at(0.1), at(0.5), at(0.9))
 }
 
 fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
+    layout(t, groups, lanes, n);
     if let Some(c) = chart_arrange::copy::likelihood(n, groups, lanes) {
         t.chain += c;
         t.charts += 1;
@@ -301,6 +370,23 @@ fn main() {
             pct(b[0], b[1]),
             pct(b[2], b[3])
         );
+        let (l10, l50, l90) = spread(&t.left);
+        let (_, b50, _) = spread(&t.busiest);
+        let (t10, t50, t90) = spread(&t.trig);
+        println!(
+            "{:16} no lane {:4.2}%  left hand {:.0}% ({:.0}-{:.0})  busiest main lane {:.1}%  jacks <=8th {:.1}%  triggers {:.1}% ({:.1}-{:.1}), both sides in {:.0}% of 4-bar windows",
+            "",
+            pct(t.unplaced, t.all),
+            l50,
+            l10,
+            l90,
+            b50,
+            pct(t.near_jacks, t.all - t.unplaced),
+            t50,
+            t10,
+            t90,
+            pct(t.both_sides, t.windows)
+        );
         let g = t.by_gap;
         println!(
             "{:16} same sound, same lane by gap: 16th {:5.1}%  8th {:5.1}%  quarter {:5.1}%  longer {:5.1}%",
@@ -345,6 +431,7 @@ fn main() {
             ("nn+rule", Preset::NeuralRule),
             ("pattern", Preset::Pattern),
             ("copy", Preset::Copy),
+            ("orig", Preset::Original),
         ] {
             let mut t = Tally::default();
             let mut slowest = std::time::Duration::ZERO;
