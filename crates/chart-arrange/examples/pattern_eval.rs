@@ -111,9 +111,17 @@ struct Tally {
     jack: usize,
     /// A lane hit again an eighth (of a 4/4 bar) or sooner, with another sound.
     jack8: usize,
+    /// The copy library's chain likelihood (`copy::likelihood`), summed over
+    /// charts.
+    chain: f64,
+    charts: usize,
 }
 
 fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
+    if let Some(c) = chart_arrange::copy::likelihood(n, groups, lanes) {
+        t.chain += c;
+        t.charts += 1;
+    }
     let half = BAR_SLOTS / 2;
     type Chunk = (u32, Vec<(u16, u16)>, Vec<(u16, Option<u8>)>);
     let mut chunks: Vec<Chunk> = Vec::new();
@@ -238,12 +246,13 @@ fn main() {
     let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
     let report = |name: &str, t: &Tally| {
         println!(
-            "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%   jack8 {:5.2}%",
+            "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%   jack8 {:5.2}%   chain {:6.3}",
             pct(t.kept, t.back),
             pct(t.shaped, t.relaned),
             pct(t.ddadak, t.notes),
             pct(t.jack, t.notes),
-            pct(t.jack8, t.notes)
+            pct(t.jack8, t.notes),
+            t.chain / t.charts.max(1) as f64
         );
     };
     if let Ok(path) = std::env::var("BEETLE_COPY_DB") {

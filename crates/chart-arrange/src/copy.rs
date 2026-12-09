@@ -43,6 +43,36 @@ const NOISE: f64 = 0.5;
 const JACK8: f64 = 2.5;
 /// An eighth of a bar, in slots.
 const EIGHTH: i64 = BAR_SLOTS as i64 / 8;
+/// Score for each nat of how likely a piece's first groups follow the lanes
+/// laid just before (`Library::follow`, a Markov chain over the library's
+/// groups).
+const JOIN: f64 = 1.0;
+/// A piece's first groups the chain scores.
+const JOIN_GROUPS: usize = 2;
+/// Smoothing of the chain: counts it takes from the shorter context.
+const BACKOFF: f64 = 5.0;
+
+/// How far apart two groups are, in four steps: a 16th or less, an 8th, a
+/// quarter, more.
+fn gap_step(d: i64) -> u64 {
+    match d {
+        _ if d <= BAR_SLOTS as i64 / 16 => 0,
+        _ if d <= BAR_SLOTS as i64 / 8 => 1,
+        _ if d <= BAR_SLOTS as i64 / 4 => 2,
+        _ => 3,
+    }
+}
+
+/// A key of the chain: lane count, the context and (`u64::MAX` for the
+/// context's total) the next lanes.
+fn chain_key(lanes: usize, ctx: &[u64], next: u64) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ lanes as u64;
+    for &x in ctx.iter().chain(std::iter::once(&next)) {
+        h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
+        h ^= h >> 29;
+    }
+    h
+}
 
 /// Where a match was in the library: its chart, its start (bar * BAR_SLOTS
 /// + slot) and length, and its groups' lanes (`masks[at..at + len]`).
@@ -64,6 +94,9 @@ pub struct Library {
     pieces: HashMap<u64, Vec<Piece>>,
     /// The charts read, by lane count.
     charts: [usize; MAX_LANES + 1],
+    /// The Markov chain: how often lanes followed one or two groups' lanes
+    /// (with how far apart), and each context's total (`chain_key`).
+    chain: HashMap<u64, u32>,
 }
 
 fn snap(slot: u16) -> u16 {
@@ -142,6 +175,26 @@ impl Library {
     fn add(&mut self, lanes: usize, chart: u32, groups: &[(u32, u16, u8)]) {
         let base = self.masks.len() as u32;
         self.masks.extend(groups.iter().map(|g| g.2));
+        let at = |g: &(u32, u16, u8)| g.0 as i64 * BAR_SLOTS as i64 + g.1 as i64;
+        for k in 1..groups.len() {
+            let (b, c) = (&groups[k - 1], &groups[k]);
+            let short = [b.2 as u64, gap_step(at(c) - at(b))];
+            let mut ctxs = vec![short.to_vec()];
+            if k >= 2 {
+                let a = &groups[k - 2];
+                ctxs.push(vec![
+                    a.2 as u64,
+                    gap_step(at(b) - at(a)),
+                    short[0],
+                    short[1],
+                ]);
+            }
+            for ctx in ctxs {
+                for next in [c.2 as u64, u64::MAX] {
+                    *self.chain.entry(chain_key(lanes, &ctx, next)).or_default() += 1;
+                }
+            }
+        }
         let mut i = 0;
         while i < groups.len() {
             let bar = groups[i].0;
@@ -177,6 +230,60 @@ impl Library {
             i = e;
         }
     }
+}
+
+impl Library {
+    /// How likely (log) lanes `next` come at `t` after the groups `hist`
+    /// (oldest first: where, lanes), on `lanes` lanes: the two groups'
+    /// counts smoothed toward the last one's, and that toward even odds.
+    fn follow(&self, lanes: usize, hist: &[(i64, u8)], t: i64, next: u8) -> f64 {
+        let count = |ctx: &[u64], n: u64| {
+            self.chain
+                .get(&chain_key(lanes, ctx, n))
+                .copied()
+                .unwrap_or(0) as f64
+        };
+        let even = 1.0 / ((1u32 << lanes) - 1) as f64;
+        let Some(&(tb, mb)) = hist.last() else {
+            return even.ln();
+        };
+        let short = [mb as u64, gap_step(t - tb)];
+        let p1 =
+            (count(&short, next as u64) + BACKOFF * even) / (count(&short, u64::MAX) + BACKOFF);
+        let p = match hist.len() {
+            n if n >= 2 => {
+                let (ta, ma) = hist[n - 2];
+                let long = [ma as u64, gap_step(tb - ta), short[0], short[1]];
+                (count(&long, next as u64) + BACKOFF * p1) / (count(&long, u64::MAX) + BACKOFF)
+            }
+            _ => p1,
+        };
+        p.ln()
+    }
+}
+
+/// How likely, on average per group (log), the library's chain finds the
+/// lanes `lanes` gives `groups` (each note's lane, as `arrange` gives them),
+/// on `n` lanes: how much each group of lanes follows the two before as in
+/// the library's charts. `None` without a library.
+pub fn likelihood(n: u8, groups: &[Group], lanes: &[Vec<Option<u8>>]) -> Option<f64> {
+    let lib = library()?;
+    let n = n.clamp(1, MAX_LANES as u8) as usize;
+    let mut hist: Vec<(i64, u8)> = Vec::new();
+    let (mut sum, mut count) = (0.0, 0usize);
+    for (g, l) in groups.iter().zip(lanes) {
+        let m = l.iter().flatten().fold(0u8, |m, &x| m | 1 << x);
+        if m == 0 {
+            continue;
+        }
+        let t = place_at(g);
+        if !hist.is_empty() {
+            sum += lib.follow(n, &hist[hist.len().saturating_sub(2)..], t, m);
+            count += 1;
+        }
+        hist.push((t, m));
+    }
+    Some(sum / count.max(1) as f64)
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
@@ -218,6 +325,8 @@ struct Lay<'a> {
     key: [u32; MAX_LANES],
     rng: SplitMix64,
     kind: Source,
+    /// The last two groups laid, oldest first: where (`place_at`) and lanes.
+    hist: [(i64, u8); 2],
     /// The last piece copied: its chart and where it ended.
     prev: Option<(u32, u32)>,
 }
@@ -271,6 +380,9 @@ impl Lay<'_> {
     fn put(&mut self, groups: &[Group], gs: &[usize], masks: &[u8], out: &mut [Vec<Option<u8>>]) {
         for (&gi, &m) in gs.iter().zip(masks) {
             let g = &groups[gi];
+            if m != 0 {
+                self.hist = [self.hist[1], (place_at(g), m)];
+            }
             for (i, l) in self.place(g, m) {
                 out[gi][i] = Some(l);
                 self.last[l as usize] = g.ms;
@@ -282,6 +394,19 @@ impl Lay<'_> {
                 }
             }
         }
+    }
+
+    /// How likely (log) `masks`' first groups follow the lanes laid before.
+    fn join(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
+        let mut hist = self.hist.to_vec();
+        hist.retain(|h| h.1 != 0);
+        let mut sum = 0.0;
+        for (&gi, &m) in gs.iter().zip(masks).take(JOIN_GROUPS) {
+            let t = place_at(&groups[gi]);
+            sum += self.lib.follow(self.n, &hist, t, m);
+            hist.push((t, m));
+        }
+        sum
     }
 
     /// How well `masks` follows the original lanes' moves: 1 all the way.
@@ -357,6 +482,7 @@ impl Lay<'_> {
                 score += MOTION * self.motion(groups, gs, masks);
             }
             score -= JACK8 * self.jacks8(groups, gs, masks) as f64;
+            score += JOIN * self.join(groups, gs, masks);
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, *p));
             }
@@ -366,29 +492,41 @@ impl Lay<'_> {
         Some((p, masks))
     }
 
-    /// Lanes for one group with no match: free lanes (not hit within the jack
-    /// time, not held), the hand the last group did not use first.
+    /// Lanes for one group with no match: of the lane sets of its size that
+    /// break no jack time or held lane, the one the chain (`follow`) likes
+    /// best after the lanes before, eighth jacks of another sound costing as
+    /// in `pick`; with none free, the lanes left longest.
     fn single(&mut self, groups: &[Group], gi: usize, out: &mut [Vec<Option<u8>>]) {
         let g = &groups[gi];
-        let want = g.notes.len().min(self.n);
-        let mut free: Vec<(f64, u8)> = (0..self.n as u8)
-            .filter(|&l| g.ms >= self.held[l as usize])
-            .map(|l| {
-                let since = (g.ms - self.last[l as usize]) as f64;
-                let soon = if since < self.jack { 100.0 } else { 0.0 }
-                    + if place_at(g) - self.at[l as usize] <= EIGHTH {
-                        JACK8
-                    } else {
-                        0.0
-                    };
-                (soon - since.min(2000.0) / 1000.0 + self.rng.next_unit(), l)
-            })
-            .collect();
-        free.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut mask = 0u8;
-        for &(_, l) in free.iter().take(want) {
-            mask |= 1 << l;
+        let want = g.notes.len().min(self.n) as u32;
+        let mut hist = self.hist.to_vec();
+        hist.retain(|h| h.1 != 0);
+        let mut best: Option<(f64, u8)> = None;
+        for m in 1..(1u16 << self.n) {
+            let m = m as u8;
+            if m.count_ones() != want || !self.fits(groups, &[gi], &[m]) {
+                continue;
+            }
+            let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
+                - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
+                + self.rng.next_unit() * NOISE;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, m));
+            }
         }
+        let mask = match best {
+            Some((_, m)) => m,
+            None => {
+                let mut free: Vec<(i64, u8)> = (0..self.n as u8)
+                    .filter(|&l| g.ms >= self.held[l as usize])
+                    .map(|l| (self.last[l as usize], l))
+                    .collect();
+                free.sort_unstable();
+                free.iter()
+                    .take(want as usize)
+                    .fold(0u8, |m, &(_, l)| m | 1 << l)
+            }
+        };
         self.put(groups, &[gi], &[mask], out);
         self.prev = None;
     }
@@ -449,6 +587,7 @@ fn run(
         key: [0; MAX_LANES],
         rng: SplitMix64::new(a.seed ^ 0x636f_7079),
         kind,
+        hist: [(0, 0); 2],
         prev: None,
     };
     // Pieces laid before, by their sounds: the lanes they took.
