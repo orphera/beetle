@@ -2,7 +2,7 @@
 //!
 //! DJMAX 8B puts two notes or more in half its groups; an IIDX chart
 //! arranged note for note keeps its own third (B54, B55). The gap is widest
-//! off the beat: on the bar's first beat 78% against 63%, other beats 68%
+//! off the beat: on the bar's first beat 76% against 63%, other beats 68%
 //! against 49%, eighth off-beats 51% against 28%, the rest 25% against 10%.
 //! So a single note gets a second one, with no sound of its own, by chance
 //! by where it is in the bar, the stronger places more. The second note

@@ -295,9 +295,9 @@ pub enum Style {
 const BOTH: u64 = 60;
 
 /// What an L+R run lays on the main lanes, in percent: nothing, a chord of
-/// one note a hand, a single note in stairs (DJMAX 8B: runs all empty 36%,
-/// all chords 18%, mixed 38%; a lone L+R empty 54%, a chord 26%, one note
-/// 18%).
+/// one note a hand, a single note in stairs (DJMAX 8B: runs all empty 37%,
+/// all chords 18%, mixed 36%; a lone L+R empty 57%, a chord 25%, one note
+/// 16%).
 const UNDER_EMPTY: u64 = 45;
 const UNDER_CHORD: u64 = 35;
 /// The chords under L+R and how often each starts a run (DJMAX: 25 51%,
