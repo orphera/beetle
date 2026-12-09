@@ -60,6 +60,13 @@ const BACKOFF: f64 = 5.0;
 /// lane (`VOICE_SAME`): half the log odds for a note on that lane, minus half
 /// for one on another.
 const VOICE: f64 = 3.0;
+/// Drums on 8 lanes: score for each point of how fit the notes a match puts
+/// on the triggers are (`drum_fit`): DJMAX's triggers go with loud bars and
+/// drum rolls and fills, not with the beat kept under them.
+const TRIG_FIT: f64 = 2.0;
+/// A fill: this many groups or more in a row with a snare or tom, each
+/// an eighth or less after the last.
+const FILL_GROUPS: usize = 4;
 /// Score taken off a match for each lane its main lanes are moved by
 /// (`Turn`): a move keeps the piece's shape but not where its maker put it.
 const SHIFT: f64 = 0.5;
@@ -348,12 +355,104 @@ pub fn library() -> Option<&'static Library> {
     LIBRARY.get()
 }
 
+/// Installs the library from `BEETLE_COPY_DB`, else `copy_db.txt` beside
+/// the executable or in the working folder, once, unless one is installed
+/// already. The library is not part of Beetle (hand-made charts): without
+/// it `cp` arranges as `pat`. The app and the disc plugin (a library loaded
+/// into the app, with its own copy of this crate) both find it so.
+pub fn load_default() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if library().is_some() {
+            return;
+        }
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(p) = std::env::var_os("BEETLE_COPY_DB") {
+            paths.push(p.into());
+        }
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+        {
+            paths.push(dir.join("copy_db.txt"));
+        }
+        paths.push("copy_db.txt".into());
+        if let Some(text) = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()) {
+            install(Library::parse(&text));
+        }
+    });
+}
+
 /// The note's sound, for telling repeated pieces.
 fn sound(kind: Source, n: &crate::Note) -> u32 {
     match kind {
         Source::Drums => n.origin as u32,
         _ => n.key as u32 | (n.origin as u32) << 16,
     }
+}
+
+/// The drums (`Note::origin`), as `drum_lanes` numbers them.
+const HH: u8 = 0;
+const SD: u8 = 1;
+const BD: u8 = 2;
+const HT: u8 = 3;
+const LT_DRUM: u8 = 4;
+const CY: u8 = 5;
+
+/// How fit each drum note is for a trigger, by the group's place (`ms`):
+/// a cymbal and the snares and toms of a fill +1, a kick on the bar's first
+/// beat with another drum +0.5, a hi-hat -1 (it keeps the beat), the rest
+/// -0.3 (with them the triggers were a third of the notes, DJMAX's a
+/// quarter).
+fn drum_fit(groups: &[Group]) -> HashMap<i64, Vec<f64>> {
+    let own: Vec<&Group> = groups.iter().filter(|g| !g.borrowed()).collect();
+    let hits = |g: &Group| {
+        g.notes
+            .iter()
+            .any(|n| matches!(n.origin, SD | HT | LT_DRUM))
+    };
+    let mut fill = vec![false; own.len()];
+    let mut i = 0;
+    while i < own.len() {
+        let mut e = i;
+        while e < own.len()
+            && hits(own[e])
+            && (e == i || place_at(own[e]) - place_at(own[e - 1]) <= EIGHTH)
+        {
+            e += 1;
+        }
+        if e - i >= FILL_GROUPS {
+            let toms = own[i..e]
+                .iter()
+                .any(|g| g.notes.iter().any(|n| matches!(n.origin, HT | LT_DRUM)));
+            let hats = own[i..e]
+                .iter()
+                .filter(|g| g.notes.iter().any(|n| n.origin == HH))
+                .count();
+            // A run of toms, or a snare roll without the hi-hat under it.
+            if toms || hats * 2 <= e - i {
+                fill[i..e].iter_mut().for_each(|f| *f = true);
+            }
+        }
+        i = e.max(i + 1);
+    }
+    own.iter()
+        .zip(fill)
+        .map(|(g, f)| {
+            let fit = g
+                .notes
+                .iter()
+                .map(|n| match n.origin {
+                    CY => 1.0,
+                    SD | HT | LT_DRUM if f => 1.0,
+                    BD if g.slot == 0 && g.notes.len() > 1 => 0.5,
+                    HH => -1.0,
+                    _ => -0.3,
+                })
+                .collect();
+            (g.ms, fit)
+        })
+        .collect()
 }
 
 /// The note's sound, for keeping a sound on its lane; `None` for no sound.
@@ -433,6 +532,9 @@ struct Lay<'a> {
     prev: Option<(u32, u32, Turn)>,
     /// The sounds laid lately, newest last: sound, lane, where.
     voices: Vec<(u32, u8, i64)>,
+    /// Drums on 8 lanes: each group's notes' fitness for a trigger, by its
+    /// `ms` (`drum_fit`); empty otherwise.
+    fit: HashMap<i64, Vec<f64>>,
 }
 
 impl Lay<'_> {
@@ -454,12 +556,51 @@ impl Lay<'_> {
     }
 
     /// Each note of `g` that `m` gives a lane, and the lane: by original
-    /// lane, onto the mask's lanes left to right.
+    /// lane, onto the mask's lanes left to right. Drums on 8 lanes: the
+    /// triggers take the notes fittest for them (`drum_fit`) first.
     fn place(&self, g: &Group, m: u8) -> Vec<(usize, u8)> {
         let lanes = (0..self.n as u8).filter(|l| m & (1 << l) != 0);
         let mut order: Vec<usize> = (0..g.notes.len()).collect();
         order.sort_by_key(|&i| (g.notes[i].origin, i));
-        order.into_iter().zip(lanes).collect()
+        let Some(fit) = self.fit.get(&g.ms) else {
+            return order.into_iter().zip(lanes).collect();
+        };
+        let trig = |l: u8| l == 0 || l == self.n as u8 - 1;
+        let (tl, ml): (Vec<u8>, Vec<u8>) = lanes.partition(|&l| trig(l));
+        let mut by_fit = order.clone();
+        by_fit.sort_by(|&a, &b| {
+            let f = |i: usize| fit.get(i).copied().unwrap_or(0.0);
+            f(b).total_cmp(&f(a))
+                .then(g.notes[b].origin.cmp(&g.notes[a].origin))
+        });
+        let mut on_trig: Vec<usize> = by_fit.into_iter().take(tl.len()).collect();
+        on_trig.sort_by_key(|&i| (g.notes[i].origin, i));
+        let rest: Vec<usize> = order.into_iter().filter(|i| !on_trig.contains(i)).collect();
+        on_trig
+            .into_iter()
+            .zip(tl)
+            .chain(rest.into_iter().zip(ml))
+            .collect()
+    }
+
+    /// How fit the notes `masks` puts on the triggers are (`drum_fit`).
+    fn trig_fit(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
+        if self.fit.is_empty() {
+            return 0.0;
+        }
+        let mut sum = 0.0;
+        for (&gi, &m) in gs.iter().zip(masks) {
+            let g = &groups[gi];
+            let Some(fit) = self.fit.get(&g.ms) else {
+                continue;
+            };
+            for (i, l) in self.place(g, m) {
+                if l == 0 || l as usize == self.n - 1 {
+                    sum += fit.get(i).copied().unwrap_or(0.0);
+                }
+            }
+        }
+        sum
     }
 
     /// How many lanes `masks` hits again an eighth or sooner after another
@@ -634,6 +775,7 @@ impl Lay<'_> {
                 score -= JACK8 * self.jacks8(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
                 score += VOICE * self.voicing(groups, gs, &masks);
+                score += TRIG_FIT * self.trig_fit(groups, gs, &masks);
                 if best.as_ref().is_none_or(|b| score > b.0) {
                     best = Some((score, *p, t));
                 }
@@ -665,6 +807,7 @@ impl Lay<'_> {
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
                 + VOICE * self.voicing(groups, &[gi], &[m])
+                + TRIG_FIT * self.trig_fit(groups, &[gi], &[m])
                 + self.rng.next_unit() * NOISE;
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, m));
@@ -746,6 +889,11 @@ fn run(
         hist: [(0, 0); 2],
         prev: None,
         voices: Vec::new(),
+        fit: if kind == Source::Drums && n == 8 {
+            drum_fit(groups)
+        } else {
+            HashMap::new()
+        },
     };
     // Pieces laid before, by their sounds: the lanes they took.
     let mut seen: HashMap<u64, Vec<u8>> = HashMap::new();

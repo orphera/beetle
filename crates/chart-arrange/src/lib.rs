@@ -1743,6 +1743,9 @@ fn arrange_base(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = *a;
+    if a.orig || a.copy {
+        copy::load_default();
+    }
     if a.orig {
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
         if let Some(lanes) = orig::arrange(&a, kind, jack, groups) {

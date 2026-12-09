@@ -115,30 +115,6 @@ pub fn measure_sounds(chart: &BmsChart, bank: &beetle_audio::SampleBank) -> char
         .collect()
 }
 
-/// The copy arrangement's library of hand-made charts (`cp`), read once
-/// from `BEETLE_COPY_DB`, else `copy_db.txt` beside the executable or in the
-/// working folder. The library is not part of Beetle: without it `cp`
-/// arranges as `pat`.
-fn load_copy_library() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let mut paths: Vec<std::path::PathBuf> = Vec::new();
-        if let Some(p) = std::env::var_os("BEETLE_COPY_DB") {
-            paths.push(p.into());
-        }
-        if let Some(dir) = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.to_path_buf()))
-        {
-            paths.push(dir.join("copy_db.txt"));
-        }
-        paths.push("copy_db.txt".into());
-        if let Some(text) = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()) {
-            chart_arrange::copy::install(chart_arrange::copy::Library::parse(&text));
-        }
-    });
-}
-
 pub fn arrange_chart(
     chart: &BmsChart,
     timing: &TimingModel,
@@ -148,9 +124,6 @@ pub fn arrange_chart(
     sounds: Option<&chart_arrange::Sounds>,
 ) -> Option<BmsChart> {
     let source = source_lanes(mode)?;
-    if a.copy {
-        load_copy_library();
-    }
     let target_mode = arranged_mode(a.lanes);
     let target = target_mode.restricted_lanes()?;
     let ms_of =
