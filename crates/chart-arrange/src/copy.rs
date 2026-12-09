@@ -70,6 +70,16 @@ const FILL_GROUPS: usize = 4;
 /// Score taken off a match for each lane its main lanes are moved by
 /// (`Turn`): a move keeps the piece's shape but not where its maker put it.
 const SHIFT: f64 = 0.5;
+/// Score for each nat of how likely a note's hand and lane are by its
+/// sound's role (`Lay::roles`): hand-made charts keep a sound on one hand
+/// (94%) and mostly one lane (86%) through four bars, and on that hand
+/// into the next four (89%, IIDX SP).
+const ROLE: f64 = 5.0;
+/// Of `ROLE`, the weight of the lane within the hand.
+const ROLE_LANE: f64 = 0.5;
+/// A role's window, in slots (four bars); counts of the windows before
+/// weigh half for each window back.
+const ROLE_SPAN: i64 = 4 * BAR_SLOTS as i64;
 /// How long a sound keeps its lane, in slots (two bars).
 const VOICE_SPAN: i64 = 2 * BAR_SLOTS as i64;
 /// How often a note goes on the lane its sound took last, in IIDX SP
@@ -221,6 +231,37 @@ impl Library {
             }
         }
         lib
+    }
+
+    /// The library with only the pieces at least `min_charts` charts share
+    /// (the same shape and lanes), each kept as often as charts have it but
+    /// tied to no chart: what a table of common pieces, with no chart's own
+    /// lanes in it, would hold. For measuring.
+    pub fn common(mut self, min_charts: usize) -> Library {
+        for list in self.pieces.values_mut() {
+            let mut by: HashMap<&[u8], (Vec<u32>, Piece)> = HashMap::new();
+            for p in list.iter() {
+                let m = &self.masks[p.at as usize..p.at as usize + p.len as usize];
+                let e = by.entry(m).or_insert((Vec::new(), *p));
+                if !e.0.contains(&p.chart) {
+                    e.0.push(p.chart);
+                }
+            }
+            let mut kept: Vec<Piece> = Vec::new();
+            for (charts, p) in by.into_values() {
+                if charts.len() >= min_charts {
+                    let p = Piece {
+                        chart: u32::MAX,
+                        ..p
+                    };
+                    kept.extend(std::iter::repeat_n(p, charts.len()));
+                }
+            }
+            kept.sort_by_key(|p| (p.at, p.len));
+            *list = kept;
+        }
+        self.pieces.retain(|_, l| !l.is_empty());
+        self
     }
 
     /// How many charts of `lanes` lanes it has.
@@ -378,7 +419,17 @@ pub fn load_default() {
         }
         paths.push("copy_db.txt".into());
         if let Some(text) = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()) {
-            install(Library::parse(&text));
+            let lib = Library::parse(&text);
+            // `BEETLE_COPY_MIN=<n>`: only the pieces n charts or more share
+            // (`common`), to try what an embedded table would play like.
+            let lib = match std::env::var("BEETLE_COPY_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                Some(n) => lib.common(n),
+                None => lib,
+            };
+            install(lib);
         }
     });
 }
@@ -535,6 +586,9 @@ struct Lay<'a> {
     /// Drums on 8 lanes: each group's notes' fitness for a trigger, by its
     /// `ms` (`drum_fit`); empty otherwise.
     fit: HashMap<i64, Vec<f64>>,
+    /// Each sound's role: its notes per lane, and the window (`ROLE_SPAN`)
+    /// they were counted in.
+    roles: HashMap<u32, ([f64; MAX_LANES], i64)>,
 }
 
 impl Lay<'_> {
@@ -648,6 +702,53 @@ impl Lay<'_> {
         score
     }
 
+    /// A sound's role counts as seen in window `w`.
+    fn role_at(&self, v: u32, w: i64) -> [f64; MAX_LANES] {
+        match self.roles.get(&v) {
+            Some((c, at)) => {
+                let k = 0.5f64.powi((w - at).clamp(0, 30) as i32);
+                c.map(|x| x * k)
+            }
+            None => [0.0; MAX_LANES],
+        }
+    }
+
+    /// How well `masks` keeps each sound on the hand and lane of its role
+    /// (log odds against an even hand, and lane within the hand).
+    fn role(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
+        let half = self.n / 2;
+        let mut added: Vec<(u32, u8, i64)> = Vec::new();
+        let mut score = 0.0;
+        for (&gi, &m) in gs.iter().zip(masks) {
+            let g = &groups[gi];
+            let w = place_at(g).div_euclid(ROLE_SPAN);
+            for (i, l) in self.place(g, m) {
+                let Some(v) = voice(self.kind, &g.notes[i]) else {
+                    continue;
+                };
+                let mut c = self.role_at(v, w);
+                for a in added.iter().filter(|a| a.0 == v) {
+                    c[a.1 as usize] += 0.5f64.powi((w - a.2).clamp(0, 30) as i32);
+                }
+                added.push((v, l, w));
+                let all: f64 = c[..self.n].iter().sum();
+                if all < 1.0 {
+                    continue;
+                }
+                let (lo, hi) = if (l as usize) < half {
+                    (0, half)
+                } else {
+                    (half, self.n)
+                };
+                let hand: f64 = c[lo..hi].iter().sum();
+                let p_hand = (hand + 0.5) / (all + 1.0);
+                let p_lane = (c[l as usize] + 0.25) / (hand + 0.25 * (hi - lo) as f64);
+                score += (2.0 * p_hand).ln() + ROLE_LANE * (p_lane * (hi - lo) as f64).ln();
+            }
+        }
+        score
+    }
+
     /// Puts `masks` on `gs`; notes past a group's lanes play by themselves.
     fn put(&mut self, groups: &[Group], gs: &[usize], masks: &[u8], out: &mut [Vec<Option<u8>>]) {
         for (&gi, &m) in gs.iter().zip(masks) {
@@ -658,6 +759,10 @@ impl Lay<'_> {
             for (i, l) in self.place(g, m) {
                 if let Some(v) = voice(self.kind, &g.notes[i]) {
                     self.voices.push((v, l, place_at(g)));
+                    let w = place_at(g).div_euclid(ROLE_SPAN);
+                    let mut c = self.role_at(v, w);
+                    c[l as usize] += 1.0;
+                    self.roles.insert(v, (c, w));
                 }
                 out[gi][i] = Some(l);
                 self.last[l as usize] = g.ms;
@@ -775,6 +880,7 @@ impl Lay<'_> {
                 score -= JACK8 * self.jacks8(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
                 score += VOICE * self.voicing(groups, gs, &masks);
+                score += ROLE * self.role(groups, gs, &masks);
                 score += TRIG_FIT * self.trig_fit(groups, gs, &masks);
                 if best.as_ref().is_none_or(|b| score > b.0) {
                     best = Some((score, *p, t));
@@ -807,6 +913,7 @@ impl Lay<'_> {
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
                 + VOICE * self.voicing(groups, &[gi], &[m])
+                + ROLE * self.role(groups, &[gi], &[m])
                 + TRIG_FIT * self.trig_fit(groups, &[gi], &[m])
                 + self.rng.next_unit() * NOISE;
             if best.is_none_or(|b| score > b.0) {
@@ -889,6 +996,7 @@ fn run(
         hist: [(0, 0); 2],
         prev: None,
         voices: Vec::new(),
+        roles: HashMap::new(),
         fit: if kind == Source::Drums && n == 8 {
             drum_fit(groups)
         } else {

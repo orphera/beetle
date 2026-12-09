@@ -135,6 +135,11 @@ struct Tally {
     /// Notes on a lane hit an eighth or sooner before (all placed notes,
     /// as `scratch/review/djmax_modes.py` counts them).
     near_jacks: usize,
+    /// Roles: per four-bar window, each sound with 4 or more placed notes there.
+    /// [notes on its main hand, its main lane, of] summed over those sounds.
+    role: [usize; 3],
+    /// Sounds in two windows in a row (4+ notes in each): main hand kept, of.
+    role_kept: [usize; 2],
 }
 
 /// Where the lanes go, against DJMAX's hand-made charts (`scratch/review`).
@@ -167,6 +172,7 @@ fn layout(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
             last[l as usize] = at;
         }
     }
+    roles(t, groups, lanes, half);
     let main: usize = per.iter().sum();
     if main > 0 {
         t.left.push(left as f64 / placed as f64);
@@ -177,6 +183,49 @@ fn layout(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
         t.trig.push(tr as f64 / placed as f64);
         t.windows += win.len();
         t.both_sides += win.values().filter(|w| w[0] && w[1]).count();
+    }
+}
+
+/// Does a sound keep its hand and lane through a four-bar window, and its
+/// hand into the next window? Triggers count by their side.
+fn roles(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], half: u8) {
+    use std::collections::BTreeMap;
+    let first = groups.first().map_or(0, |g| g.bar);
+    // window -> sound -> notes per lane
+    let mut win: BTreeMap<u32, BTreeMap<u16, [usize; 8]>> = BTreeMap::new();
+    for (g, ls) in groups.iter().zip(lanes) {
+        let w = win.entry((g.bar - first) / 4).or_default();
+        for (note, l) in g.notes.iter().zip(ls) {
+            if let Some(l) = *l {
+                w.entry(note.key).or_default()[l as usize] += 1;
+            }
+        }
+    }
+    let mut prev: Option<(u32, BTreeMap<u16, u8>)> = None;
+    for (&w, sounds) in &win {
+        let mut hands = BTreeMap::new();
+        for (&k, per) in sounds {
+            let all: usize = per.iter().sum();
+            if all < 4 {
+                continue;
+            }
+            let left: usize = per[..half as usize].iter().sum();
+            t.role[0] += left.max(all - left);
+            t.role[1] += per.iter().max().unwrap();
+            t.role[2] += all;
+            hands.insert(k, (left * 2 < all) as u8);
+        }
+        if let Some((pw, ph)) = &prev {
+            if *pw + 1 == w {
+                for (k, h) in &hands {
+                    if let Some(p) = ph.get(k) {
+                        t.role_kept[0] += (p == h) as usize;
+                        t.role_kept[1] += 1;
+                    }
+                }
+            }
+        }
+        prev = Some((w, hands));
     }
 }
 
@@ -387,6 +436,13 @@ fn main() {
             t90,
             pct(t.both_sides, t.windows)
         );
+        println!(
+            "{:16} roles in 4 bars: sound on its main hand {:5.1}%  on its main lane {:5.1}%   main hand kept into the next 4 bars {:5.1}%",
+            "",
+            pct(t.role[0], t.role[2]),
+            pct(t.role[1], t.role[2]),
+            pct(t.role_kept[0], t.role_kept[1])
+        );
         let g = t.by_gap;
         println!(
             "{:16} same sound, same lane by gap: 16th {:5.1}%  8th {:5.1}%  quarter {:5.1}%  longer {:5.1}%",
@@ -414,6 +470,11 @@ fn main() {
             lib.charts(6),
             lib.charts(8)
         );
+        // `COPY_MIN=<n>`: only the pieces n charts or more share (`common`).
+        let lib = match std::env::var("COPY_MIN").ok().and_then(|v| v.parse().ok()) {
+            Some(n) => lib.common(n),
+            None => lib,
+        };
         chart_arrange::copy::install(lib);
     }
     let mut human = Tally::default();
