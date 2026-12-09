@@ -115,12 +115,34 @@ struct Tally {
     /// charts.
     chain: f64,
     charts: usize,
+    /// Single notes on the lane of the single note one (two) before, by
+    /// whether the sound is the same: [same, of; other, of] for one and two back.
+    sound_lane: [[usize; 4]; 2],
 }
 
 fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
     if let Some(c) = chart_arrange::copy::likelihood(n, groups, lanes) {
         t.chain += c;
         t.charts += 1;
+    }
+    let singles: Vec<(u8, u16)> = groups
+        .iter()
+        .zip(lanes)
+        .filter(|(g, _)| g.notes.len() == 1)
+        .filter_map(|(g, l)| l[0].map(|x| (x, g.notes[0].key)))
+        .collect();
+    for w in singles.windows(3) {
+        let ((l2, k2), (l1, k1), (l0, k0)) = (w[0], w[1], w[2]);
+        let s = &mut t.sound_lane[0];
+        let i = if k0 == k1 { 0 } else { 2 };
+        s[i] += (l0 == l1) as usize;
+        s[i + 1] += 1;
+        if k0 != k1 {
+            let s = &mut t.sound_lane[1];
+            let i = if k0 == k2 { 0 } else { 2 };
+            s[i] += (l0 == l2) as usize;
+            s[i + 1] += 1;
+        }
     }
     let half = BAR_SLOTS / 2;
     type Chunk = (u32, Vec<(u16, u16)>, Vec<(u16, Option<u8>)>);
@@ -245,6 +267,15 @@ fn main() {
     println!("{} charts", charts.len());
     let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
     let report = |name: &str, t: &Tally| {
+        let [a, b] = t.sound_lane;
+        println!(
+            "{:16} same lane as the note before: same sound {:5.1}%  other {:5.1}%   as two before (other between): same sound {:5.1}%  other {:5.1}%",
+            "",
+            pct(a[0], a[1]),
+            pct(a[2], a[3]),
+            pct(b[0], b[1]),
+            pct(b[2], b[3])
+        );
         println!(
             "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%   jack8 {:5.2}%   chain {:6.3}",
             pct(t.kept, t.back),
