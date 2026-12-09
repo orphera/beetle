@@ -56,6 +56,16 @@ jpeg-decoder = { version = "0.3", default-features = false }
 claxon = "0.4"
 flacenc = { version = "0.5", default-features = false }
 
+# Quick builds of tools and measurements (`cargo run --profile eval
+# --example pattern_eval`): fast to build and to run, size no concern.
+[profile.eval]
+inherits = "release"
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+
 [profile.release]
 opt-level = "z"
 lto = true

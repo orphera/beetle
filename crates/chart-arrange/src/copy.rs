@@ -83,8 +83,15 @@ const ROLE_LANE: f64 = 0.5;
 /// A role's window, in slots (four bars); counts of the windows before
 /// weigh half for each window back.
 const ROLE_SPAN: i64 = 4 * BAR_SLOTS as i64;
-/// Times `settle` goes over the chart.
-const SETTLE_PASSES: usize = 2;
+
+/// Whether `BEETLE_CP_OFF` (comma-separated: role, voice, shift,
+/// for trying the copy without them) turns `what` off.
+fn off(what: &str) -> bool {
+    static OFF: OnceLock<String> = OnceLock::new();
+    OFF.get_or_init(|| std::env::var("BEETLE_CP_OFF").unwrap_or_default())
+        .split(',')
+        .any(|w| w.trim() == what)
+}
 /// How long a sound keeps its lane, in slots (two bars).
 const VOICE_SPAN: i64 = 2 * BAR_SLOTS as i64;
 /// How often a note goes on the lane its sound took last, in IIDX SP
@@ -786,6 +793,9 @@ impl Lay<'_> {
         let mut last = self.last;
         for (&gi, &m) in gs.iter().zip(masks) {
             let g = &groups[gi];
+            if crate::hides(self.n, m as u16, self.busy(g.ms)) {
+                return false;
+            }
             for l in 0..self.n {
                 if m & (1 << l) != 0 {
                     if ((g.ms - last[l]) as f64) < self.jack || g.ms < self.held[l] {
@@ -796,6 +806,13 @@ impl Lay<'_> {
             }
         }
         true
+    }
+
+    /// The lanes long notes hold at `ms`.
+    fn busy(&self, ms: i64) -> u16 {
+        (0..self.n)
+            .filter(|&l| ms < self.held[l])
+            .fold(0, |b, l| b | 1 << l)
     }
 
     /// Each note of `g` that `m` gives a lane, and the lane: by original
@@ -1061,6 +1078,9 @@ impl Lay<'_> {
                 if !self.fits(groups, gs, &masks) {
                     continue;
                 }
+                if off("shift") && t.1 != 0 {
+                    continue;
+                }
                 let mut score = self.rng.next_unit() * NOISE - SHIFT * t.1.unsigned_abs() as f64;
                 if let Some((chart, end, was)) = self.prev {
                     if p.chart == chart && was == t {
@@ -1072,8 +1092,12 @@ impl Lay<'_> {
                 }
                 score -= JACK8 * self.jacks8(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
-                score += VOICE * self.voicing(groups, gs, &masks);
-                score += ROLE * self.role(groups, gs, &masks);
+                if !off("voice") {
+                    score += VOICE * self.voicing(groups, gs, &masks);
+                }
+                if !off("role") {
+                    score += ROLE * self.role(groups, gs, &masks);
+                }
                 score += TRIG_FIT * self.trig_fit(groups, gs, &masks);
                 if best.as_ref().is_none_or(|b| score > b.0) {
                     best = Some((score, *p, t));
@@ -1105,8 +1129,16 @@ impl Lay<'_> {
             }
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
-                + VOICE * self.voicing(groups, &[gi], &[m])
-                + ROLE * self.role(groups, &[gi], &[m])
+                + if off("voice") {
+                    0.0
+                } else {
+                    VOICE * self.voicing(groups, &[gi], &[m])
+                }
+                + if off("role") {
+                    0.0
+                } else {
+                    ROLE * self.role(groups, &[gi], &[m])
+                }
                 + TRIG_FIT * self.trig_fit(groups, &[gi], &[m])
                 + self.rng.next_unit() * NOISE;
             if best.is_none_or(|b| score > b.0) {
@@ -1121,9 +1153,15 @@ impl Lay<'_> {
                     .map(|l| (self.last[l as usize], l))
                     .collect();
                 free.sort_unstable();
-                free.iter()
-                    .take(want as usize)
-                    .fold(0u8, |m, &(_, l)| m | 1 << l)
+                let busy = self.busy(g.ms);
+                let mut m = 0u8;
+                for &(_, l) in &free {
+                    let more = m | 1 << l;
+                    if m.count_ones() < want && !crate::hides(self.n, more as u16, busy) {
+                        m = more;
+                    }
+                }
+                m
             }
         };
         self.put(groups, &[gi], &[mask], out);
@@ -1265,193 +1303,7 @@ fn run(
             }
         }
     }
-    for _ in 0..SETTLE_PASSES {
-        if settle(n, kind, jack_ms, groups, &mut out) == 0 {
-            break;
-        }
-    }
-    repeat_halves(n, kind, jack_ms, groups, &mut out);
     Some(out)
-}
-
-/// Moves notes onto their sound's main lane in each four-bar window
-/// (`ROLE_SPAN`) where that lane is free: no jack time, no held note, no
-/// other sound a 16th either side. Copied pieces keep a sound on its hand
-/// but move it between lanes; hand-made charts keep it on one lane (86% of
-/// a sound's notes in four bars, IIDX SP). Drums keep their triggers as laid
-/// (`drum_fit`). Returns the notes moved.
-fn settle(
-    n: usize,
-    kind: Source,
-    jack_ms: f64,
-    groups: &[Group],
-    out: &mut [Vec<Option<u8>>],
-) -> usize {
-    let pinned = |l: usize| kind == Source::Drums && n == 8 && (l == 0 || l == 7);
-    let mut occ = occupancy(n, groups, out);
-    // (sound, window) -> notes per lane.
-    let mut count: HashMap<(u32, i64), [u32; MAX_LANES]> = HashMap::new();
-    for (gi, g) in groups.iter().enumerate() {
-        let w = place_at(g).div_euclid(ROLE_SPAN);
-        for (i, l) in out[gi].iter().enumerate() {
-            if let (Some(l), Some(v)) = (*l, voice(kind, &g.notes[i])) {
-                count.entry((v, w)).or_insert([0; MAX_LANES])[l as usize] += 1;
-            }
-        }
-    }
-    let mut moved = 0;
-    for (gi, g) in groups.iter().enumerate() {
-        let w = place_at(g).div_euclid(ROLE_SPAN);
-        for i in 0..g.notes.len() {
-            let Some(l) = out[gi][i].map(|l| l as usize) else {
-                continue;
-            };
-            let Some(v) = voice(kind, &g.notes[i]) else {
-                continue;
-            };
-            if pinned(l) {
-                continue;
-            }
-            let c = count[&(v, w)];
-            let Some(m) = (0..n)
-                .filter(|&m| !pinned(m))
-                .max_by_key(|&m| (c[m], m == l))
-            else {
-                continue;
-            };
-            if m == l || c[m] <= c[l] || out[gi].contains(&Some(m as u8)) {
-                continue;
-            }
-            if !free(&occ[m], groups, kind, jack_ms, (gi, i)) {
-                continue;
-            }
-            occ[l].remove(&g.ms);
-            occ[m].insert(g.ms, (gi, i));
-            out[gi][i] = Some(m as u8);
-            let c = count.get_mut(&(v, w)).unwrap();
-            c[l] -= 1;
-            c[m] += 1;
-            moved += 1;
-        }
-    }
-    moved
-}
-
-/// Each lane's notes by time: ms -> (group, note).
-fn occupancy(
-    n: usize,
-    groups: &[Group],
-    out: &[Vec<Option<u8>>],
-) -> Vec<std::collections::BTreeMap<i64, (usize, usize)>> {
-    let mut occ = vec![std::collections::BTreeMap::new(); n];
-    for (gi, g) in groups.iter().enumerate() {
-        for (i, l) in out[gi].iter().enumerate() {
-            if let Some(l) = *l {
-                occ[l as usize].insert(g.ms, (gi, i));
-            }
-        }
-    }
-    occ
-}
-
-/// Whether note `at` (group, note) can go on the lane `lane` holds the
-/// notes of: jack time and held notes either side, and no other sound a
-/// 16th either side.
-fn free(
-    lane: &std::collections::BTreeMap<i64, (usize, usize)>,
-    groups: &[Group],
-    kind: Source,
-    jack_ms: f64,
-    at: (usize, usize),
-) -> bool {
-    let g = &groups[at.0];
-    let v = voice(kind, &g.notes[at.1]);
-    let ends = |x: (usize, usize)| groups[x.0].ms + groups[x.0].notes[x.1].hold_ms as i64;
-    let other_near = |x: (usize, usize)| {
-        voice(kind, &groups[x.0].notes[x.1]) != v
-            && (place_at(&groups[x.0]) - place_at(g)).abs() <= EIGHTH / 2
-    };
-    let before = lane.range(..g.ms).next_back().map(|(_, &x)| x);
-    let after = lane.range(g.ms + 1..).next().map(|(_, &x)| x);
-    before.is_none_or(|x| {
-        ((g.ms - ends(x)) as f64) >= jack_ms
-            && ((g.ms - groups[x.0].ms) as f64) >= jack_ms
-            && !other_near(x)
-    }) && after.is_none_or(|x| {
-        ((groups[x.0].ms - ends(at)) as f64) >= jack_ms
-            && ((groups[x.0].ms - g.ms) as f64) >= jack_ms
-            && !other_near(x)
-    })
-}
-
-/// Gives a half bar the lanes of the last half bar with the same sounds at
-/// the same places, where they are free: `settle` moves notes by window,
-/// which would lay a phrase played again otherwise than before. Hand-made
-/// charts lay 78% of such repeats the same (IIDX SP).
-fn repeat_halves(
-    n: usize,
-    kind: Source,
-    jack_ms: f64,
-    groups: &[Group],
-    out: &mut [Vec<Option<u8>>],
-) {
-    let half = BAR_SLOTS / 2;
-    let mut chunks: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut last_c = None;
-    for (gi, g) in groups.iter().enumerate() {
-        let c = g.bar * 2 + (g.slot / half) as u32;
-        if last_c != Some(c) {
-            chunks.push(Vec::new());
-            last_c = Some(c);
-        }
-        let ch = chunks.last_mut().unwrap();
-        ch.extend((0..g.notes.len()).map(|i| (gi, i)));
-    }
-    let mut occ = occupancy(n, groups, out);
-    let mut seen: HashMap<Vec<(u16, u32)>, (usize, Vec<Option<u8>>)> = HashMap::new();
-    for (ci, ch) in chunks.iter_mut().enumerate() {
-        ch.sort_by_key(|&(gi, i)| (groups[gi].slot % half, sound(kind, &groups[gi].notes[i]), i));
-        let sig: Vec<(u16, u32)> = ch
-            .iter()
-            .map(|&(gi, i)| (groups[gi].slot % half, sound(kind, &groups[gi].notes[i])))
-            .collect();
-        let now: Vec<Option<u8>> = ch.iter().map(|&(gi, i)| out[gi][i]).collect();
-        // Not the half just before: a run of one sound goes on as it goes.
-        if let Some((_, want)) = seen
-            .get(&sig)
-            .filter(|(at, w)| at + 1 < ci && *w != now)
-            .cloned()
-        {
-            for (&(gi, _), l) in ch.iter().zip(&now) {
-                if let Some(l) = l {
-                    occ[*l as usize].remove(&groups[gi].ms);
-                }
-            }
-            // Each group's lanes must differ; each note's lane must be free.
-            let distinct = ch.iter().zip(&want).all(|(&(gi, i), l)| {
-                l.is_none()
-                    || !ch
-                        .iter()
-                        .zip(&want)
-                        .any(|(&(gj, j), m)| gj == gi && j != i && m == l)
-            });
-            let ok = distinct
-                && ch.iter().zip(&want).all(|(&x, l)| {
-                    l.is_none_or(|l| {
-                        (l as usize) < n && free(&occ[l as usize], groups, kind, jack_ms, x)
-                    })
-                });
-            let put = if ok { &want } else { &now };
-            for (&(gi, i), l) in ch.iter().zip(put) {
-                out[gi][i] = *l;
-                if let Some(l) = l {
-                    occ[*l as usize].insert(groups[gi].ms, (gi, i));
-                }
-            }
-        }
-        let after: Vec<Option<u8>> = ch.iter().map(|&(gi, i)| out[gi][i]).collect();
-        seen.insert(sig, (ci, after));
-    }
 }
 
 #[cfg(test)]

@@ -140,6 +140,8 @@ struct Tally {
     role: [usize; 3],
     /// Sounds in two windows in a row (4+ notes in each): main hand kept, of.
     role_kept: [usize; 2],
+    /// 8 lanes: groups that hit a trigger and all three keys beside it.
+    hidden: usize,
 }
 
 /// Where the lanes go, against DJMAX's hand-made charts (`scratch/review`).
@@ -153,6 +155,10 @@ fn layout(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
     let first = groups.first().map_or(0, |g| g.bar);
     for (g, ls) in groups.iter().zip(lanes) {
         let at = g.bar as i64 * BAR_SLOTS as i64 + g.slot as i64;
+        let m = ls.iter().flatten().fold(0u16, |m, &l| m | 1 << l);
+        if n == 8 && (m & 0b1111 == 0b1111 || m & 0b1111_0000 == 0b1111_0000) {
+            t.hidden += 1;
+        }
         for l in ls {
             t.all += 1;
             let Some(l) = *l else {
@@ -381,6 +387,30 @@ fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
     }
 }
 
+/// `f` over each chart, on all the cores, in the charts' order.
+fn par_map<T: Send>(charts: &[Vec<Group>], f: impl Fn(usize, &Vec<Group>) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(g) = charts.get(i) else { break };
+                        mine.push((i, f(i, g)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dir = args.get(1).expect("a folder of BMS charts");
@@ -423,7 +453,7 @@ fn main() {
         let (_, b50, _) = spread(&t.busiest);
         let (t10, t50, t90) = spread(&t.trig);
         println!(
-            "{:16} no lane {:4.2}%  left hand {:.0}% ({:.0}-{:.0})  busiest main lane {:.1}%  jacks <=8th {:.1}%  triggers {:.1}% ({:.1}-{:.1}), both sides in {:.0}% of 4-bar windows",
+            "{:16} no lane {:4.2}%  left hand {:.0}% ({:.0}-{:.0})  busiest main lane {:.1}%  jacks <=8th {:.1}%  triggers {:.1}% ({:.1}-{:.1}), both sides in {:.0}% of 4-bar windows, hidden trigger chords {}",
             "",
             pct(t.unplaced, t.all),
             l50,
@@ -434,7 +464,8 @@ fn main() {
             t50,
             t10,
             t90,
-            pct(t.both_sides, t.windows)
+            pct(t.both_sides, t.windows),
+            t.hidden
         );
         println!(
             "{:16} roles in 4 bars: sound on its main hand {:5.1}%  on its main lane {:5.1}%   main hand kept into the next 4 bars {:5.1}%",
@@ -488,7 +519,14 @@ fn main() {
         measure(&mut human, g, &own, 8);
     }
     report("IIDX (human)", &human);
+    // `LANES=8` and `PRESETS=copy,flow` measure only those.
+    let only = |var: &str, x: &str| {
+        std::env::var(var).map_or(true, |v| v.split(',').any(|w| w.trim() == x))
+    };
     for lanes in [6u8, 8] {
+        if !only("LANES", &lanes.to_string()) {
+            continue;
+        }
         for (name, preset) in [
             ("flow", Preset::Flow),
             ("nn+rule", Preset::NeuralRule),
@@ -496,43 +534,49 @@ fn main() {
             ("copy", Preset::Copy),
             ("orig", Preset::Original),
         ] {
+            if !only("PRESETS", name) {
+                continue;
+            }
             let mut t = Tally::default();
-            let mut slowest = std::time::Duration::ZERO;
-            let started = std::time::Instant::now();
-            for (i, g) in charts.iter().enumerate() {
+            let outs = par_map(&charts, |i, g| {
                 let a = Arrange {
                     seed: i as u64 + 1,
                     ..preset.arrange(lanes)
                 };
                 let one = std::time::Instant::now();
                 let out = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
-                slowest = slowest.max(one.elapsed());
-                measure(&mut t, g, &out, lanes);
+                (out, one.elapsed())
+            });
+            let mut slowest = std::time::Duration::ZERO;
+            let mut total = std::time::Duration::ZERO;
+            for (g, (out, took)) in charts.iter().zip(&outs) {
+                slowest = slowest.max(*took);
+                total += *took;
+                measure(&mut t, g, out, lanes);
             }
             report(&format!("{lanes}K {name}"), &t);
             println!(
                 "{:16} arranging: {:.0} ms a chart on average, {:.0} ms the slowest",
                 "",
-                started.elapsed().as_secs_f64() * 1000.0 / charts.len().max(1) as f64,
+                total.as_secs_f64() * 1000.0 / charts.len().max(1) as f64,
                 slowest.as_secs_f64() * 1000.0
             );
             if preset == Preset::Copy && chart_arrange::copy::library().is_some() {
                 let mut sum = chart_arrange::copy::Stats::default();
-                for (i, g) in charts.iter().enumerate() {
+                let stats = par_map(&charts, |i, g| {
                     let a = Arrange {
                         seed: i as u64 + 1,
                         ..preset.arrange(lanes)
                     };
-                    if let Some(st) =
-                        chart_arrange::copy::stats(&a, Source::Keys { lanes: 8 }, 120.0, g)
-                    {
-                        for k in 0..4 {
-                            sum.copied[k] += st.copied[k];
-                        }
-                        sum.went_on += st.went_on;
-                        sum.repeated += st.repeated;
-                        sum.single += st.single;
+                    chart_arrange::copy::stats(&a, Source::Keys { lanes: 8 }, 120.0, g)
+                });
+                for st in stats.into_iter().flatten() {
+                    for k in 0..4 {
+                        sum.copied[k] += st.copied[k];
                     }
+                    sum.went_on += st.went_on;
+                    sum.repeated += st.repeated;
+                    sum.single += st.single;
                 }
                 let all = sum.copied.iter().sum::<usize>() + sum.repeated + sum.single;
                 println!(

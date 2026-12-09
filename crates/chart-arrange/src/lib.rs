@@ -789,7 +789,7 @@ struct State {
 /// fill an outer lane and all three keys beside it. The player draws an
 /// outer lane's note as a bar over those keys, under their notes: with all
 /// three on it, it cannot be seen.
-fn hides(n: usize, mask: u16, busy: u16) -> bool {
+pub(crate) fn hides(n: usize, mask: u16, busy: u16) -> bool {
     n == 8
         && SIDES
             .iter()
