@@ -5,7 +5,9 @@
 //! before, quick notes on one hand (forced 따닥이), and lanes hit too soon.
 //!
 //! `cargo run --release -p chart-arrange --example pattern_eval -- <dir> [max]`
-//! with `<dir>` holding `*_sp_*.bms` (`cs-disc`'s `chart_bms_dump`).
+//! with `<dir>` holding `*_sp_*.bms` (`cs-disc`'s `chart_bms_dump`). With
+//! `BEETLE_COPY_DB` naming a copy library (`copy::Library`), the copy
+//! arrangement (`cp`) is measured too.
 
 use chart_arrange::{arrange, Arrange, Group, Note, Preset, Source, BAR_SLOTS};
 use std::collections::BTreeMap;
@@ -107,6 +109,8 @@ struct Tally {
     notes: usize,
     ddadak: usize,
     jack: usize,
+    /// A lane hit again an eighth (of a 4/4 bar) or sooner, with another sound.
+    jack8: usize,
 }
 
 fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
@@ -166,6 +170,19 @@ fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
             }
         }
     }
+    let mut hit: [(i64, u16); 16] = [(i64::MIN / 4, 0); 16];
+    for (g, l) in groups.iter().zip(lanes) {
+        let at = g.bar as i64 * BAR_SLOTS as i64 + g.slot as i64;
+        for (note, lane) in g.notes.iter().zip(l) {
+            if let Some(x) = *lane {
+                let (t0, k0) = hit[x as usize];
+                if at - t0 <= BAR_SLOTS as i64 / 8 && k0 != note.key {
+                    t.jack8 += 1;
+                }
+                hit[x as usize] = (at, note.key);
+            }
+        }
+    }
     let hand = |x: u8| (x as usize * 2 >= n as usize) as u8;
     let mut last = [i64::MIN / 4; 16];
     let mut prev: Option<(i64, u8)> = None;
@@ -221,13 +238,24 @@ fn main() {
     let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
     let report = |name: &str, t: &Tally| {
         println!(
-            "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%",
+            "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%   jack8 {:5.2}%",
             pct(t.kept, t.back),
             pct(t.shaped, t.relaned),
             pct(t.ddadak, t.notes),
-            pct(t.jack, t.notes)
+            pct(t.jack, t.notes),
+            pct(t.jack8, t.notes)
         );
     };
+    if let Ok(path) = std::env::var("BEETLE_COPY_DB") {
+        let lib = chart_arrange::copy::Library::parse(&std::fs::read_to_string(path).unwrap());
+        println!(
+            "copy library: {} / {} / {} charts at 4 / 6 / 8 lanes",
+            lib.charts(4),
+            lib.charts(6),
+            lib.charts(8)
+        );
+        chart_arrange::copy::install(lib);
+    }
     let mut human = Tally::default();
     for g in &charts {
         let own: Vec<Vec<Option<u8>>> = g
@@ -242,6 +270,7 @@ fn main() {
             ("flow", Preset::Flow),
             ("nn+rule", Preset::NeuralRule),
             ("pattern", Preset::Pattern),
+            ("copy", Preset::Copy),
         ] {
             let mut t = Tally::default();
             for (i, g) in charts.iter().enumerate() {
@@ -253,6 +282,37 @@ fn main() {
                 measure(&mut t, g, &out, lanes);
             }
             report(&format!("{lanes}K {name}"), &t);
+            if preset == Preset::Copy && chart_arrange::copy::library().is_some() {
+                let mut sum = chart_arrange::copy::Stats::default();
+                for (i, g) in charts.iter().enumerate() {
+                    let a = Arrange {
+                        seed: i as u64 + 1,
+                        ..preset.arrange(lanes)
+                    };
+                    if let Some(st) =
+                        chart_arrange::copy::stats(&a, Source::Keys { lanes: 8 }, 120.0, g)
+                    {
+                        for k in 0..4 {
+                            sum.copied[k] += st.copied[k];
+                        }
+                        sum.went_on += st.went_on;
+                        sum.repeated += st.repeated;
+                        sum.single += st.single;
+                    }
+                }
+                let all = sum.copied.iter().sum::<usize>() + sum.repeated + sum.single;
+                println!(
+                    "{:16} copied bar {:4.1}%  half {:4.1}%  quarter {:4.1}%  eighth {:4.1}%   (went on {:4.1}%)   repeated {:4.1}%   single {:4.1}%",
+                    "",
+                    pct(sum.copied[0], all),
+                    pct(sum.copied[1], all),
+                    pct(sum.copied[2], all),
+                    pct(sum.copied[3], all),
+                    pct(sum.went_on, all),
+                    pct(sum.repeated, all),
+                    pct(sum.single, all)
+                );
+            }
         }
     }
 }

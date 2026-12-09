@@ -1341,6 +1341,10 @@ table! {
         ko "패턴",
         en "Patterns",
         ja "パターン";
+    pub VALUE_ARRANGE_CP =
+        ko "복사",
+        en "Copied",
+        ja "コピー";
     pub VALUE_ARRANGE_CUSTOM =
         ko "직접 설정",
         en "Custom",
@@ -1750,6 +1754,10 @@ table! {
         ko "신경망+규칙: 신경망이 고르되, 한 레인 연타와 한 손에 몰린 빠른 노트를 피해요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane and fast runs on one hand. Another seed gives another chart.",
         ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打と片手に偏った速いノーツを避けます。シードを変えると別の譜面になります。";
+    pub HELP_ARRANGE_PRESET_CP =
+        ko "복사: 사람이 만든 채보에서 리듬이 같은 마디(없으면 반 마디, 4분의 1 마디)를 찾아 레인을 그대로 가져와요. 채보 모음 파일(copy_db.txt)이 있어야 하고, 없으면 패턴으로 짜요. 시드를 바꾸면 다른 채보가 나와요.",
+        en "Copied: lanes taken as they are from hand-made charts with the same rhythm, a bar at a time (or half, or a quarter). Needs a chart library (copy_db.txt); without one it is laid out as Patterns. Another seed gives another chart.",
+        ja "コピー: 人が作った譜面からリズムが同じ小節(なければ半小節、4分の1小節)を探し、レーンをそのまま持ってきます。譜面集ファイル(copy_db.txt)が必要で、なければパターンで組みます。シードを変えると別の譜面になります。";
     pub HELP_ARRANGE_PRESET_PAT =
         ko "패턴: 반 마디씩 짜요. 앞에 나온 소리는 같은 레인으로 반복하고, 새 구간은 계단, 트릴, 겹계단, 동치트릴 같은 모양으로 놓은 뒤 한 레인 연타와 억지 따닥이를 고쳐요. 8K는 바깥 레인에 트리거 층(트릴, 양쪽 동시)을 깔고, 센 박에 소리 없는 노트를 더해 동시치기를 늘려요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Patterns: laid out half a bar at a time. Sounds that came before come back on the same lanes; new parts take shapes such as stairs, trills, split stairs and jumptrills, then quick repeats on one lane and forced double hits are fixed. On 8K the outer lanes carry a trigger layer (trills, both at once), and strong beats get soundless notes for more chords. Another seed gives another chart.",

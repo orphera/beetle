@@ -52,6 +52,7 @@
 //! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
 //! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `added_notes`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger and, by run, nothing, a chord of one note a hand (25, 16, 34...) or a one-note stair on the main lanes under it |
+//! | `cp` | lanes copied from hand-made charts a bar, half, quarter or eighth at a time (`copy`, after TCP): the piece with the same places and note counts, going on from the last copy where it can; needs a library (`copy::install`), else laid as `pat`. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
 //! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
@@ -73,6 +74,7 @@ pub const MAX_RUN: u8 = 6;
 /// Places in a bar `Group::slot` counts.
 pub const BAR_SLOTS: u16 = 960;
 
+pub mod copy;
 mod double;
 mod nn;
 mod pattern;
@@ -131,6 +133,8 @@ pub struct Arrange {
     /// With `pat`, 8K keyboard charts: single notes sometimes get a second,
     /// soundless note (`dbl`, B54, `added_notes`).
     pub dbl: bool,
+    /// Lanes copied from hand-made charts (`cp`, `copy`).
+    pub copy: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -168,6 +172,15 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 auto: true,
+                ..Default::default()
+            };
+        }
+        if self.copy {
+            return Arrange {
+                lanes: self.lanes,
+                copy: true,
+                jack_ms: self.jack_ms,
+                seed: self.seed,
                 ..Default::default()
             };
         }
@@ -244,6 +257,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
+            (self.copy, "cp"),
             (self.pat, "pat"),
             (self.nn, "nn7"),
             (self.rule, "rule"),
@@ -289,7 +303,9 @@ impl Arrange {
         if self.noise > 0 {
             out += &format!("+r{}", self.noise);
         }
-        if self.seed != 0 && (self.noise > 0 || self.vary || self.fig || self.nn || self.pat) {
+        if self.seed != 0
+            && (self.noise > 0 || self.vary || self.fig || self.nn || self.pat || self.copy)
+        {
             out += &format!("+s{}", self.seed);
         }
         out
@@ -319,6 +335,7 @@ impl Arrange {
                 "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" | "nn7" => a.nn = true,
                 "rule" => a.rule = true,
                 "pat" => a.pat = true,
+                "cp" => a.copy = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -393,10 +410,13 @@ pub enum Preset {
     /// ones take a pattern, busy ones a figure of the vocabulary (`voc`,
     /// B55); on 8K the trigger layer and accent doubles (`tl`, `dbl`, B54).
     Pattern,
+    /// Lanes copied from hand-made charts (`cp`).
+    Copy,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 8] = [
+    pub const ALL: [Preset; 9] = [
+        Preset::Copy,
         Preset::Pattern,
         Preset::Flow,
         Preset::Song,
@@ -418,6 +438,7 @@ impl Preset {
             Preset::Neural => "nn",
             Preset::NeuralRule => "nnr",
             Preset::Pattern => "pat",
+            Preset::Copy => "cp",
         }
     }
 
@@ -476,6 +497,11 @@ impl Preset {
                 lanes,
                 nn: true,
                 rule: true,
+                ..Default::default()
+            },
+            Preset::Copy => Arrange {
+                lanes,
+                copy: true,
                 ..Default::default()
             },
             Preset::Pattern => Arrange {
@@ -1686,6 +1712,13 @@ fn arrange_base(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = *a;
+    if a.copy {
+        let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
+        if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
+            return lanes;
+        }
+        return pattern::arrange(&a, kind, jack, groups, None);
+    }
     if a.pat {
         return pattern::arrange(&a, kind, a.jack_ms.unwrap_or(jack_ms) as f64, groups, None);
     }
@@ -2280,6 +2313,7 @@ mod tests {
             tl: true,
             voc: true,
             dbl: true,
+            copy: false,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),
