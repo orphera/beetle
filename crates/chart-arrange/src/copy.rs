@@ -16,9 +16,11 @@
 //! come through whole; then one whose lanes move as the chart's own lanes do
 //! (a keyboard chart's `origin`, B40). A match that hits a lane sooner than
 //! the jack time, or a lane a long note holds, is not taken. Each match is
-//! also tried mirrored, and a match scores for each note whose sound goes on
+//! also tried mirrored and moved sideways (its shape kept, a little score
+//! taken off for each lane moved), and a match scores for each note whose sound goes on
 //! the lane that sound took lately (`VOICE`): hand-made charts keep a sound
-//! on its lane. A piece whose
+//! on its lane, unless it comes again a 16th later (then it mostly moves).
+//! A piece whose
 //! sounds came before (same places, same sounds) takes that piece's lanes
 //! again.
 
@@ -54,13 +56,50 @@ const JOIN: f64 = 1.0;
 const JOIN_GROUPS: usize = 2;
 /// Smoothing of the chain: counts it takes from the shorter context.
 const BACKOFF: f64 = 5.0;
-/// Score for each note put on the lane its sound took last (within
-/// `VOICE_SPAN`), taken off for each put on another: in IIDX charts a single
-/// note whose sound is the note before's is on its lane 57% of the time, one
-/// whose sound came two notes before 81% (another sound: 8%, 14%).
+/// Score for each nat of how likely a note's lane is, by its sound's last
+/// lane (`VOICE_SAME`): half the log odds for a note on that lane, minus half
+/// for one on another.
 const VOICE: f64 = 3.0;
-/// How long a sound keeps its lane, in slots (a bar).
-const VOICE_SPAN: i64 = BAR_SLOTS as i64;
+/// Score taken off a match for each lane its main lanes are moved by
+/// (`Turn`): a move keeps the piece's shape but not where its maker put it.
+const SHIFT: f64 = 0.5;
+/// How long a sound keeps its lane, in slots (two bars).
+const VOICE_SPAN: i64 = 2 * BAR_SLOTS as i64;
+/// How often a note goes on the lane its sound took last, in IIDX SP
+/// charts, by how long ago that was (`VOICE_GAPS`): a sound played again a
+/// 16th later mostly moves (a trill or a split), from an 8th on it mostly
+/// stays, less so after a bar.
+const VOICE_SAME: [f64; 6] = [0.20, 0.80, 0.90, 0.83, 0.80, 0.71];
+/// Upper ends of the gaps of `VOICE_SAME`, in slots: a 16th, an 8th, a
+/// quarter, a half, a bar, two bars.
+const VOICE_GAPS: [i64; 6] = [
+    BAR_SLOTS as i64 / 16,
+    BAR_SLOTS as i64 / 8,
+    BAR_SLOTS as i64 / 4,
+    BAR_SLOTS as i64 / 2,
+    BAR_SLOTS as i64,
+    VOICE_SPAN,
+];
+
+/// The score of a note `gap` slots after its sound's last note, on that
+/// note's lane or not (`VOICE_SAME`, half the log odds); none past
+/// `VOICE_SPAN` or at no gap.
+fn voice_score(gap: i64, same: bool) -> f64 {
+    let Some(i) = VOICE_GAPS
+        .iter()
+        .position(|&e| gap <= e)
+        .filter(|_| gap > 0)
+    else {
+        return 0.0;
+    };
+    let p = VOICE_SAME[i];
+    let half = 0.5 * (p / (1.0 - p)).ln();
+    if same {
+        half
+    } else {
+        -half
+    }
+}
 
 /// How far apart two groups are, in four steps: a 16th or less, an 8th, a
 /// quarter, more.
@@ -332,6 +371,44 @@ fn mirror(m: u8, n: usize) -> u8 {
         .fold(0, |r, l| r | 1 << (n - 1 - l))
 }
 
+/// How a piece's lanes are turned: mirrored or not, then its main lanes
+/// moved this many lanes (to the right if more than 0).
+type Turn = (bool, i8);
+
+/// The main lanes of `n`: all of them, but the two triggers on 8 lanes.
+fn main_lanes(n: usize) -> (u8, u8) {
+    if n == 8 {
+        (1, 6)
+    } else {
+        (0, n as u8 - 1)
+    }
+}
+
+/// The moves a piece of `masks` can take on `n` lanes: those that keep its
+/// main lanes main lanes.
+fn moves(masks: &[u8], n: usize) -> std::ops::RangeInclusive<i8> {
+    let (lo, hi) = main_lanes(n);
+    let keep: u8 = if n == 8 { 0x81 } else { 0 };
+    let all = masks.iter().fold(0, |a, &m| a | m) & !keep;
+    if all == 0 {
+        return 0..=0;
+    }
+    let (a, b) = (all.trailing_zeros() as i8, 7 - all.leading_zeros() as i8);
+    (lo as i8 - a)..=(hi as i8 - b)
+}
+
+/// `m` turned by `t` on `n` lanes (the triggers stay).
+fn turn(m: u8, n: usize, t: Turn) -> u8 {
+    let m = if t.0 { mirror(m, n) } else { m };
+    if t.1 == 0 {
+        return m;
+    }
+    let keep: u8 = if n == 8 { 0x81 } else { 0 };
+    let main = m & !keep;
+    let moved = if t.1 > 0 { main << t.1 } else { main >> -t.1 };
+    (m & keep) | moved
+}
+
 /// Where `g` is in the chart, in slots.
 fn place_at(g: &Group) -> i64 {
     g.bar as i64 * BAR_SLOTS as i64 + g.slot as i64
@@ -352,8 +429,8 @@ struct Lay<'a> {
     kind: Source,
     /// The last two groups laid, oldest first: where (`place_at`) and lanes.
     hist: [(i64, u8); 2],
-    /// The last piece copied: its chart, where it ended, and whether mirrored.
-    prev: Option<(u32, u32, bool)>,
+    /// The last piece copied: its chart, where it ended, and how turned.
+    prev: Option<(u32, u32, Turn)>,
     /// The sounds laid lately, newest last: sound, lane, where.
     voices: Vec<(u32, u8, i64)>,
 }
@@ -403,8 +480,8 @@ impl Lay<'_> {
         count
     }
 
-    /// How well `masks` keeps sounds on the lanes they took lately: +1 for
-    /// each note on its sound's last lane, -1 for each on another.
+    /// How well `masks` lays sounds as hand-made charts do by the lanes they
+    /// took lately (`voice_score` for each note).
     fn voicing(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
         let mut recent: Vec<(u32, u8, i64)> = Vec::new();
         let mut score = 0.0;
@@ -422,7 +499,7 @@ impl Lay<'_> {
                     .find(|x| x.0 == v)
                     .filter(|x| t - x.2 <= VOICE_SPAN);
                 if let Some(x) = last {
-                    score += if x.1 == l { 1.0 } else { -1.0 };
+                    score += voice_score(t - x.2, x.1 == l);
                 }
                 recent.push((v, l, t));
             }
@@ -510,7 +587,7 @@ impl Lay<'_> {
         span: u16,
         phase: u16,
         keys: bool,
-    ) -> Option<(Piece, Vec<u8>, bool)> {
+    ) -> Option<(Piece, Vec<u8>, Turn)> {
         let shape: Vec<(u16, u8)> = gs
             .iter()
             .map(|&gi| {
@@ -533,21 +610,21 @@ impl Lay<'_> {
                 look.push(&all[(self.rng.next_u64() % all.len() as u64) as usize]);
             }
         }
-        let mut best: Option<(f64, Piece, bool)> = None;
+        let mut best: Option<(f64, Piece, Turn)> = None;
         for p in look {
             let own = &self.lib.masks[p.at as usize..p.at as usize + p.len as usize];
-            for flip in [false, true] {
-                let masks: Vec<u8> = if flip {
-                    own.iter().map(|&m| mirror(m, self.n)).collect()
-                } else {
-                    own.to_vec()
-                };
+            let turns = [false, true].into_iter().flat_map(|flip| {
+                let flipped: Vec<u8> = own.iter().map(|&m| turn(m, self.n, (flip, 0))).collect();
+                moves(&flipped, self.n).map(move |s| (flip, s))
+            });
+            for t in turns {
+                let masks: Vec<u8> = own.iter().map(|&m| turn(m, self.n, t)).collect();
                 if !self.fits(groups, gs, &masks) {
                     continue;
                 }
-                let mut score = self.rng.next_unit() * NOISE;
+                let mut score = self.rng.next_unit() * NOISE - SHIFT * t.1.unsigned_abs() as f64;
                 if let Some((chart, end, was)) = self.prev {
-                    if p.chart == chart && was == flip {
+                    if p.chart == chart && was == t {
                         score += if p.start == end { GO_ON } else { SAME_CHART };
                     }
                 }
@@ -558,16 +635,16 @@ impl Lay<'_> {
                 score += JOIN * self.join(groups, gs, &masks);
                 score += VOICE * self.voicing(groups, gs, &masks);
                 if best.as_ref().is_none_or(|b| score > b.0) {
-                    best = Some((score, *p, flip));
+                    best = Some((score, *p, t));
                 }
             }
         }
-        let (_, p, flip) = best?;
-        let mut masks = self.lib.masks[p.at as usize..p.at as usize + p.len as usize].to_vec();
-        if flip {
-            masks = masks.iter().map(|&m| mirror(m, self.n)).collect();
-        }
-        Some((p, masks, flip))
+        let (_, p, t) = best?;
+        let masks = self.lib.masks[p.at as usize..p.at as usize + p.len as usize]
+            .iter()
+            .map(|&m| turn(m, self.n, t))
+            .collect();
+        Some((p, masks, t))
     }
 
     /// Lanes for one group with no match: of the lane sets of its size that
@@ -708,14 +785,14 @@ fn run(
                     continue;
                 }
             }
-            if let Some((p, masks, flip)) = lay.pick(groups, &gs, span, phase, keys) {
+            if let Some((p, masks, t)) = lay.pick(groups, &gs, span, phase, keys) {
                 lay.put(groups, &gs, &masks, &mut out);
-                if lay.prev == Some((p.chart, p.start, flip)) {
+                if lay.prev == Some((p.chart, p.start, t)) {
                     st.went_on += gs.len();
                 }
                 let level = LENGTHS.iter().position(|&l| l == span).unwrap_or(0);
                 st.copied[level] += gs.len();
-                lay.prev = Some((p.chart, p.start + p.span as u32, flip));
+                lay.prev = Some((p.chart, p.start + p.span as u32, t));
                 seen.insert(h, masks);
                 continue;
             }

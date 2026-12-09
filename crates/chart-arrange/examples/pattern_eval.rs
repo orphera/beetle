@@ -118,6 +118,9 @@ struct Tally {
     /// Single notes on the lane of the single note one (two) before, by
     /// whether the sound is the same: [same, of; other, of] for one and two back.
     sound_lane: [[usize; 4]; 2],
+    /// Single notes whose sound is the single note before's, on its lane:
+    /// [on it, of] by the gap: a 16th or less, an 8th, a quarter, more.
+    by_gap: [[usize; 2]; 4],
 }
 
 fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
@@ -125,12 +128,34 @@ fn measure(t: &mut Tally, groups: &[Group], lanes: &[Vec<Option<u8>>], n: u8) {
         t.chain += c;
         t.charts += 1;
     }
-    let singles: Vec<(u8, u16)> = groups
+    let placed: Vec<(u8, u16, i64)> = groups
         .iter()
         .zip(lanes)
         .filter(|(g, _)| g.notes.len() == 1)
-        .filter_map(|(g, l)| l[0].map(|x| (x, g.notes[0].key)))
+        .filter_map(|(g, l)| {
+            l[0].map(|x| {
+                (
+                    x,
+                    g.notes[0].key,
+                    g.bar as i64 * BAR_SLOTS as i64 + g.slot as i64,
+                )
+            })
+        })
         .collect();
+    for w in placed.windows(2) {
+        let ((l1, k1, t1), (l0, k0, t0)) = (w[0], w[1]);
+        if k0 == k1 {
+            let gap = t0 - t1;
+            let b = BAR_SLOTS as i64;
+            let i = [b / 16, b / 8, b / 4]
+                .iter()
+                .position(|&x| gap <= x)
+                .unwrap_or(3);
+            t.by_gap[i][0] += (l0 == l1) as usize;
+            t.by_gap[i][1] += 1;
+        }
+    }
+    let singles: Vec<(u8, u16)> = placed.iter().map(|&(l, k, _)| (l, k)).collect();
     for w in singles.windows(3) {
         let ((l2, k2), (l1, k1), (l0, k0)) = (w[0], w[1], w[2]);
         let s = &mut t.sound_lane[0];
@@ -276,6 +301,15 @@ fn main() {
             pct(b[0], b[1]),
             pct(b[2], b[3])
         );
+        let g = t.by_gap;
+        println!(
+            "{:16} same sound, same lane by gap: 16th {:5.1}%  8th {:5.1}%  quarter {:5.1}%  longer {:5.1}%",
+            "",
+            pct(g[0][0], g[0][1]),
+            pct(g[1][0], g[1][1]),
+            pct(g[2][0], g[2][1]),
+            pct(g[3][0], g[3][1])
+        );
         println!(
             "{name:<16} sounds back, same lanes {:5.1}%   re-laned, shape kept {:5.1}%   ddadak {:5.2}%   jack {:5.2}%   jack8 {:5.2}%   chain {:6.3}",
             pct(t.kept, t.back),
@@ -313,15 +347,25 @@ fn main() {
             ("copy", Preset::Copy),
         ] {
             let mut t = Tally::default();
+            let mut slowest = std::time::Duration::ZERO;
+            let started = std::time::Instant::now();
             for (i, g) in charts.iter().enumerate() {
                 let a = Arrange {
                     seed: i as u64 + 1,
                     ..preset.arrange(lanes)
                 };
+                let one = std::time::Instant::now();
                 let out = arrange(&a, Source::Keys { lanes: 8 }, 120, g);
+                slowest = slowest.max(one.elapsed());
                 measure(&mut t, g, &out, lanes);
             }
             report(&format!("{lanes}K {name}"), &t);
+            println!(
+                "{:16} arranging: {:.0} ms a chart on average, {:.0} ms the slowest",
+                "",
+                started.elapsed().as_secs_f64() * 1000.0 / charts.len().max(1) as f64,
+                slowest.as_secs_f64() * 1000.0
+            );
             if preset == Preset::Copy && chart_arrange::copy::library().is_some() {
                 let mut sum = chart_arrange::copy::Stats::default();
                 for (i, g) in charts.iter().enumerate() {
