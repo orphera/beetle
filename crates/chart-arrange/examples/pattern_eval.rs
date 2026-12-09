@@ -470,12 +470,14 @@ fn main() {
             lib.charts(6),
             lib.charts(8)
         );
-        // `COPY_MIN=<n>`: only the pieces n charts or more share (`common`).
-        let lib = match std::env::var("COPY_MIN").ok().and_then(|v| v.parse().ok()) {
-            Some(n) => lib.common(n),
-            None => lib,
-        };
         chart_arrange::copy::install(lib);
+    } else if let Ok(path) = std::env::var("COPY_MODEL") {
+        // A model `copy_export` wrote, in place of the one built in.
+        let bytes = std::fs::read(path).unwrap();
+        chart_arrange::copy::install(chart_arrange::copy::Library::from_model(&bytes).unwrap());
+    } else {
+        // The model built into the crate.
+        chart_arrange::copy::load_default();
     }
     let mut human = Tally::default();
     for g in &charts {

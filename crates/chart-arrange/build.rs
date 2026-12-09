@@ -1,4 +1,4 @@
-//! Stamps the crate with a hash of its sources (`SOURCE_STAMP`), so the
+//! Stamps the crate with a hash of its sources and models (`SOURCE_STAMP`), so the
 //! player can tell when a reader plugin was built from other arranging code
 //! than its own (a plugin arranges GFDM charts itself).
 
@@ -11,7 +11,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for path in entries.flatten().map(|e| e.path()) {
         if path.is_dir() {
             sources(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs" || e == "bin") {
             out.push(path);
         }
     }

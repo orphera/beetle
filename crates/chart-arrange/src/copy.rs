@@ -3,9 +3,12 @@
 //! Guzdial, AIIDE 2025; `docs/specs/chart_generation_research.md`).
 //!
 //! The library is a set of hand-made charts at 4, 6 and 8 lanes, each a list
-//! of groups (bar, place in the bar, lanes hit). The crate holds no charts:
-//! the caller reads a library (`Library::parse`) and hands it over once
-//! (`install`); without one, `cp` lays the chart out as `pat` does.
+//! of groups (bar, place in the bar, lanes hit). The crate holds no charts,
+//! only a model of them (`MODEL`, `export_model`): the pieces three charts
+//! or more share, as often as charts have them, and the chain's common
+//! steps. `load_default` installs it, or a library's text for measuring
+//! (`BEETLE_COPY_DB`); without a library, `cp` lays the chart out as `pat`
+//! does.
 //!
 //! Each bar of the chart is matched whole against the library's bars: the
 //! same places in the bar and the same number of notes at each. A bar with
@@ -198,72 +201,11 @@ impl Library {
     /// Lines it does not understand are passed over.
     pub fn parse(text: &str) -> Library {
         let mut lib = Library::default();
-        let mut chart: Vec<(u32, u16, u8)> = Vec::new();
-        let mut lanes = 0usize;
-        let mut id = 0u32;
-        for line in text.lines().chain(std::iter::once("@ 0 end")) {
-            let mut f = line.split_ascii_whitespace();
-            match f.next() {
-                Some("@") => {
-                    if lanes > 0 && !chart.is_empty() {
-                        lib.add(lanes, id, &chart);
-                        lib.charts[lanes] += 1;
-                        id += 1;
-                    }
-                    chart.clear();
-                    lanes = f
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .filter(|&n: &usize| n <= MAX_LANES)
-                        .unwrap_or(0);
-                }
-                Some(bar) => {
-                    let (Ok(bar), Some(Ok(slot)), Some(Ok(mask))) = (
-                        bar.parse::<u32>(),
-                        f.next().map(str::parse::<u16>),
-                        f.next().map(str::parse::<u8>),
-                    ) else {
-                        continue;
-                    };
-                    if mask != 0 && slot < BAR_SLOTS {
-                        chart.push((bar, snap(slot), mask));
-                    }
-                }
-                None => {}
-            }
+        for (id, (lanes, chart)) in read_charts(text).iter().enumerate() {
+            lib.add(*lanes, id as u32, chart);
+            lib.charts[*lanes] += 1;
         }
         lib
-    }
-
-    /// The library with only the pieces at least `min_charts` charts share
-    /// (the same shape and lanes), each kept as often as charts have it but
-    /// tied to no chart: what a table of common pieces, with no chart's own
-    /// lanes in it, would hold. For measuring.
-    pub fn common(mut self, min_charts: usize) -> Library {
-        for list in self.pieces.values_mut() {
-            let mut by: HashMap<&[u8], (Vec<u32>, Piece)> = HashMap::new();
-            for p in list.iter() {
-                let m = &self.masks[p.at as usize..p.at as usize + p.len as usize];
-                let e = by.entry(m).or_insert((Vec::new(), *p));
-                if !e.0.contains(&p.chart) {
-                    e.0.push(p.chart);
-                }
-            }
-            let mut kept: Vec<Piece> = Vec::new();
-            for (charts, p) in by.into_values() {
-                if charts.len() >= min_charts {
-                    let p = Piece {
-                        chart: u32::MAX,
-                        ..p
-                    };
-                    kept.extend(std::iter::repeat_n(p, charts.len()));
-                }
-            }
-            kept.sort_by_key(|p| (p.at, p.len));
-            *list = kept;
-        }
-        self.pieces.retain(|_, l| !l.is_empty());
-        self
     }
 
     /// How many charts of `lanes` lanes it has.
@@ -274,61 +216,322 @@ impl Library {
     fn add(&mut self, lanes: usize, chart: u32, groups: &[(u32, u16, u8)]) {
         let base = self.masks.len() as u32;
         self.masks.extend(groups.iter().map(|g| g.2));
-        let at = |g: &(u32, u16, u8)| g.0 as i64 * BAR_SLOTS as i64 + g.1 as i64;
-        for k in 1..groups.len() {
-            let (b, c) = (&groups[k - 1], &groups[k]);
-            let short = [b.2 as u64, gap_step(at(c) - at(b))];
-            let mut ctxs = vec![short.to_vec()];
-            if k >= 2 {
-                let a = &groups[k - 2];
-                ctxs.push(vec![
-                    a.2 as u64,
-                    gap_step(at(b) - at(a)),
-                    short[0],
-                    short[1],
-                ]);
-            }
-            for ctx in ctxs {
-                for next in [c.2 as u64, u64::MAX] {
-                    *self.chain.entry(chain_key(lanes, &ctx, next)).or_default() += 1;
-                }
+        chain_steps(groups, |ctx, next| {
+            *self.chain.entry(chain_key(lanes, ctx, next)).or_default() += 1;
+        });
+        pieces_in(groups, |span, phase, shape, s, t| {
+            self.pieces
+                .entry(shape_key(lanes, span, phase, shape))
+                .or_default()
+                .push(Piece {
+                    chart,
+                    start: groups[s].0 * BAR_SLOTS as u32 + phase as u32,
+                    span,
+                    at: base + s as u32,
+                    len: (t - s) as u16,
+                });
+        });
+    }
+
+    /// Reads a model `export_model` wrote: its common pieces, each as often
+    /// as charts have it, tied to no chart (so no copy goes on from one).
+    /// `None` when `bytes` is not one.
+    pub fn from_model(bytes: &[u8]) -> Option<Library> {
+        let mut r = Reader { bytes, at: 0 };
+        if r.take(4)? != MODEL_MAGIC {
+            return None;
+        }
+        let mut lib = Library::default();
+        for c in lib.charts.iter_mut() {
+            *c = r.varint()? as usize;
+        }
+        for _ in 0..r.varint()? {
+            let lanes = r.byte()? as usize;
+            let sp = r.byte()?;
+            let span = *LENGTHS.get((sp >> 4) as usize)?;
+            let phase = (sp & 15) as u16 * span;
+            let len = r.byte()? as usize;
+            let ats: Vec<u16> = r.take(len)?.iter().map(|&a| a as u16 * GRID).collect();
+            for _ in 0..r.varint()? {
+                let weight = r.varint()?;
+                let masks = r.take(len)?;
+                // Places are shared; the notes at each come from the lanes.
+                let shape: Vec<(u16, u8)> = ats
+                    .iter()
+                    .zip(masks)
+                    .map(|(&a, &m)| (a, m.count_ones() as u8))
+                    .collect();
+                let key = shape_key(lanes, span, phase, &shape);
+                let at = lib.masks.len() as u32;
+                lib.masks.extend_from_slice(masks);
+                let piece = Piece {
+                    chart: NO_CHART,
+                    start: 0,
+                    span,
+                    at,
+                    len: len as u16,
+                };
+                let list = lib.pieces.entry(key).or_default();
+                list.extend(std::iter::repeat_n(piece, weight as usize));
             }
         }
-        let mut i = 0;
-        while i < groups.len() {
-            let bar = groups[i].0;
-            let mut e = i;
-            while e < groups.len() && groups[e].0 == bar {
-                e += 1;
+        for _ in 0..r.varint()? {
+            let head = r.byte()?;
+            let lanes = (head & 7) as usize + 1;
+            let long = head & 8 != 0;
+            let mut ctx: Vec<u64> = Vec::with_capacity(4);
+            if long {
+                ctx.push(r.byte()? as u64);
+                ctx.push((head >> 6) as u64);
             }
-            for &span in &LENGTHS {
-                let mut s = i;
-                while s < e {
-                    let phase = groups[s].1 / span * span;
-                    let mut t = s;
-                    while t < e && groups[t].1 / span * span == phase {
-                        t += 1;
-                    }
-                    let shape: Vec<(u16, u8)> = groups[s..t]
-                        .iter()
-                        .map(|g| (g.1 - phase, g.2.count_ones() as u8))
-                        .collect();
-                    self.pieces
-                        .entry(shape_key(lanes, span, phase, &shape))
-                        .or_default()
-                        .push(Piece {
-                            chart,
-                            start: bar * BAR_SLOTS as u32 + phase as u32,
-                            span,
-                            at: base + s as u32,
-                            len: (t - s) as u16,
-                        });
-                    s = t;
+            ctx.push(r.byte()? as u64);
+            ctx.push((head >> 4 & 3) as u64);
+            let total = r.varint()?;
+            lib.chain.insert(chain_key(lanes, &ctx, u64::MAX), total);
+            for _ in 0..r.varint()? {
+                let next = r.byte()? as u64;
+                let count = r.varint()?;
+                lib.chain.insert(chain_key(lanes, &ctx, next), count);
+            }
+        }
+        (r.at == bytes.len()).then_some(lib)
+    }
+}
+
+/// The charts of a library's text (`Library::parse`): lane count and groups
+/// (bar, slot on the grid, lanes).
+fn read_charts(text: &str) -> Vec<(usize, Vec<(u32, u16, u8)>)> {
+    let mut out = Vec::new();
+    let mut chart: Vec<(u32, u16, u8)> = Vec::new();
+    let mut lanes = 0usize;
+    for line in text.lines().chain(std::iter::once("@ 0 end")) {
+        let mut f = line.split_ascii_whitespace();
+        match f.next() {
+            Some("@") => {
+                if lanes > 0 && !chart.is_empty() {
+                    out.push((lanes, std::mem::take(&mut chart)));
+                }
+                chart.clear();
+                lanes = f
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|&n: &usize| n <= MAX_LANES)
+                    .unwrap_or(0);
+            }
+            Some(bar) => {
+                let (Ok(bar), Some(Ok(slot)), Some(Ok(mask))) = (
+                    bar.parse::<u32>(),
+                    f.next().map(str::parse::<u16>),
+                    f.next().map(str::parse::<u8>),
+                ) else {
+                    continue;
+                };
+                if mask != 0 && slot < BAR_SLOTS {
+                    chart.push((bar, snap(slot), mask));
                 }
             }
-            i = e;
+            None => {}
         }
     }
+    out
+}
+
+/// Each step of the chain in a chart's groups: the context (one group's
+/// lanes and the gap after it, or two groups' and gaps) and the next lanes,
+/// then the same context with `u64::MAX` (its total).
+fn chain_steps(groups: &[(u32, u16, u8)], mut f: impl FnMut(&[u64], u64)) {
+    let at = |g: &(u32, u16, u8)| g.0 as i64 * BAR_SLOTS as i64 + g.1 as i64;
+    for k in 1..groups.len() {
+        let (b, c) = (&groups[k - 1], &groups[k]);
+        let short = [b.2 as u64, gap_step(at(c) - at(b))];
+        let mut ctxs = vec![short.to_vec()];
+        if k >= 2 {
+            let a = &groups[k - 2];
+            ctxs.push(vec![
+                a.2 as u64,
+                gap_step(at(b) - at(a)),
+                short[0],
+                short[1],
+            ]);
+        }
+        for ctx in ctxs {
+            for next in [c.2 as u64, u64::MAX] {
+                f(&ctx, next);
+            }
+        }
+    }
+}
+
+/// Each piece of a chart's groups: a bar, its halves, quarters and eighths
+/// that have groups, as (span, phase, shape, first group, end).
+fn pieces_in(groups: &[(u32, u16, u8)], mut f: impl FnMut(u16, u16, &[(u16, u8)], usize, usize)) {
+    let mut i = 0;
+    while i < groups.len() {
+        let bar = groups[i].0;
+        let mut e = i;
+        while e < groups.len() && groups[e].0 == bar {
+            e += 1;
+        }
+        for &span in &LENGTHS {
+            let mut s = i;
+            while s < e {
+                let phase = groups[s].1 / span * span;
+                let mut t = s;
+                while t < e && groups[t].1 / span * span == phase {
+                    t += 1;
+                }
+                let shape: Vec<(u16, u8)> = groups[s..t]
+                    .iter()
+                    .map(|g| (g.1 - phase, g.2.count_ones() as u8))
+                    .collect();
+                f(span, phase, &shape, s, t);
+                s = t;
+            }
+        }
+        i = e;
+    }
+}
+
+/// A piece that comes from a model, not from one chart.
+const NO_CHART: u32 = u32::MAX;
+
+const MODEL_MAGIC: &[u8] = b"BCP1";
+
+/// The model built into the crate (`examples/copy_export.rs` writes it from
+/// a library): the pieces that three charts or more share and the chain's
+/// steps that came five times or more, so no chart's own lanes are in it.
+static MODEL: &[u8] = include_bytes!("copy_model.bin");
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.bytes.get(self.at..self.at + n)?;
+        self.at += n;
+        Some(s)
+    }
+    fn byte(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn varint(&mut self) -> Option<u32> {
+        let mut v: u32 = 0;
+        for shift in (0..35).step_by(7) {
+            let b = self.byte()?;
+            v |= ((b & 127) as u32) << shift;
+            if b < 128 {
+                return Some(v);
+            }
+        }
+        None
+    }
+}
+
+fn put_varint(out: &mut Vec<u8>, mut v: u32) {
+    while v >= 128 {
+        out.push(v as u8 | 128);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+/// A model of the library in `text` (`Library::parse`), for
+/// `Library::from_model`: the pieces (shape and lanes) that `min_charts`
+/// charts or more have, with how many, and the chain's steps (`follow`)
+/// that came `min_steps` times or more, with each kept context's total.
+pub fn export_model(text: &str, min_charts: u32, min_steps: u32) -> Vec<u8> {
+    use std::collections::BTreeMap;
+    let charts = read_charts(text);
+    // Shape (lanes, span, phase, places) -> lanes -> (charts, last chart).
+    type Shape = (u8, u8, u8, Vec<u8>);
+    let mut pieces: BTreeMap<Shape, BTreeMap<Vec<u8>, (u32, usize)>> = BTreeMap::new();
+    // Context (lanes, context) -> (total, next -> count).
+    type Ctx = (u8, Vec<u8>);
+    let mut chain: BTreeMap<Ctx, (u32, BTreeMap<u8, u32>)> = BTreeMap::new();
+    let mut count = [0u32; MAX_LANES + 1];
+    for (id, (lanes, groups)) in charts.iter().enumerate() {
+        count[*lanes] += 1;
+        pieces_in(groups, |span, phase, shape, s, t| {
+            let level = LENGTHS.iter().position(|&l| l == span).unwrap_or(0) as u8;
+            let key = (
+                *lanes as u8,
+                level,
+                (phase / span) as u8,
+                shape.iter().map(|&(a, _)| (a / GRID) as u8).collect(),
+            );
+            let masks: Vec<u8> = groups[s..t].iter().map(|g| g.2).collect();
+            let e = pieces
+                .entry(key)
+                .or_default()
+                .entry(masks)
+                .or_insert((0, usize::MAX));
+            if e.1 != id {
+                *e = (e.0 + 1, id);
+            }
+        });
+        chain_steps(groups, |ctx, next| {
+            let e = chain
+                .entry((*lanes as u8, ctx.iter().map(|&x| x as u8).collect()))
+                .or_default();
+            if next == u64::MAX {
+                e.0 += 1;
+            } else {
+                *e.1.entry(next as u8).or_default() += 1;
+            }
+        });
+    }
+    let mut out = MODEL_MAGIC.to_vec();
+    for c in count {
+        put_varint(&mut out, c);
+    }
+    let shapes: Vec<(&Shape, Vec<(&Vec<u8>, u32)>)> = pieces
+        .iter()
+        .map(|(k, v)| {
+            let kept = v
+                .iter()
+                .filter(|(_, e)| e.0 >= min_charts)
+                .map(|(m, e)| (m, e.0))
+                .collect();
+            (k, kept)
+        })
+        .filter(|(_, v): &(_, Vec<_>)| !v.is_empty())
+        .collect();
+    put_varint(&mut out, shapes.len() as u32);
+    for ((lanes, level, phase, ats), kept) in shapes {
+        out.extend([*lanes, level << 4 | phase, ats.len() as u8]);
+        out.extend(ats);
+        put_varint(&mut out, kept.len() as u32);
+        for (masks, weight) in kept {
+            put_varint(&mut out, weight);
+            out.extend(masks);
+        }
+    }
+    let ctxs: Vec<_> = chain
+        .iter()
+        .filter(|(_, (total, _))| *total >= min_steps)
+        .collect();
+    put_varint(&mut out, ctxs.len() as u32);
+    for ((lanes, ctx), (total, nexts)) in ctxs {
+        // Lanes - 1, long or not, the gaps; then the context's lanes.
+        let (m, g) = (ctx[ctx.len() - 2], ctx[ctx.len() - 1]);
+        let mut head = (lanes - 1) | g << 4;
+        if ctx.len() == 4 {
+            head |= 8 | ctx[1] << 6;
+            out.extend([head, ctx[0], m]);
+        } else {
+            out.extend([head, m]);
+        }
+        put_varint(&mut out, *total);
+        let kept: Vec<_> = nexts.iter().filter(|(_, &c)| c >= min_steps).collect();
+        put_varint(&mut out, kept.len() as u32);
+        for (&next, &c) in kept {
+            out.push(next);
+            put_varint(&mut out, c);
+        }
+    }
+    out
 }
 
 impl Library {
@@ -398,41 +601,25 @@ pub fn library() -> Option<&'static Library> {
     LIBRARY.get()
 }
 
-/// Installs the library from `BEETLE_COPY_DB`, else `copy_db.txt` beside
-/// the executable or in the working folder, once, unless one is installed
-/// already. The library is not part of Beetle (hand-made charts): without
-/// it `cp` arranges as `pat`. The app and the disc plugin (a library loaded
-/// into the app, with its own copy of this crate) both find it so.
+/// Installs the library, once, unless one is installed already: the one
+/// `BEETLE_COPY_DB` names (a library's text, for measuring), else the model
+/// built into the crate (`MODEL`). The app and the disc plugin (a library
+/// loaded into the app, with its own copy of this crate) both call it.
 pub fn load_default() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if library().is_some() {
             return;
         }
-        let mut paths: Vec<std::path::PathBuf> = Vec::new();
-        if let Some(p) = std::env::var_os("BEETLE_COPY_DB") {
-            paths.push(p.into());
-        }
-        if let Some(dir) = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.to_path_buf()))
-        {
-            paths.push(dir.join("copy_db.txt"));
-        }
-        paths.push("copy_db.txt".into());
-        if let Some(text) = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()) {
-            let lib = Library::parse(&text);
-            // `BEETLE_COPY_MIN=<n>`: only the pieces n charts or more share
-            // (`common`), to try what an embedded table would play like.
-            let lib = match std::env::var("BEETLE_COPY_MIN")
-                .ok()
-                .and_then(|v| v.parse().ok())
-            {
-                Some(n) => lib.common(n),
-                None => lib,
-            };
-            install(lib);
-        }
+        let text = std::env::var_os("BEETLE_COPY_DB").and_then(|p| std::fs::read_to_string(p).ok());
+        let lib = match text {
+            Some(text) => Library::parse(&text),
+            None => match Library::from_model(MODEL) {
+                Some(lib) => lib,
+                None => return,
+            },
+        };
+        install(lib);
     });
 }
 
@@ -852,7 +1039,11 @@ impl Lay<'_> {
             look.extend(all.iter().filter(|p| p.chart == chart && p.start == end));
         }
         if all.len() <= LOOK {
-            look.extend(all.iter());
+            // A model's piece comes as often as charts have it, in a row:
+            // once is enough here.
+            look.extend(all.iter().enumerate().filter_map(|(i, p)| {
+                (i == 0 || all[i - 1].at != p.at || p.chart != NO_CHART).then_some(p)
+            }));
         } else {
             for _ in 0..LOOK {
                 look.push(&all[(self.rng.next_u64() % all.len() as u64) as usize]);
@@ -1050,7 +1241,7 @@ fn run(
                 }
                 let level = LENGTHS.iter().position(|&l| l == span).unwrap_or(0);
                 st.copied[level] += gs.len();
-                lay.prev = Some((p.chart, p.start + p.span as u32, t));
+                lay.prev = (p.chart != NO_CHART).then_some((p.chart, p.start + p.span as u32, t));
                 seen.insert(h, masks);
                 continue;
             }
@@ -1304,6 +1495,42 @@ mod tests {
             out,
             vec![vec![Some(0)], vec![Some(1)], vec![Some(2)], vec![Some(3)]]
         );
+    }
+
+    #[test]
+    fn a_model_keeps_what_charts_share() {
+        // Three charts share the first bar's lanes; one has a bar of its own.
+        let shared = "1 0 1
+1 240 2
+1 480 4
+1 720 8
+";
+        let text = format!(
+            "@ 4 a
+{shared}@ 4 b
+{shared}@ 4 c
+{shared}2 0 3
+2 480 12
+@ 6 d
+1 0 1
+"
+        );
+        let lib = Library::from_model(&export_model(&text, 3, 1)).unwrap();
+        assert_eq!((lib.charts(4), lib.charts(6)), (3, 1));
+        let key = |shape: &[(u16, u8)]| shape_key(4, BAR_SLOTS, 0, shape);
+        let whole = &lib.pieces[&key(&[(0, 1), (240, 1), (480, 1), (720, 1)])];
+        // Once for each chart that has it.
+        assert_eq!(whole.len(), 3);
+        let p = whole[0];
+        assert_eq!(&lib.masks[p.at as usize..][..p.len as usize], &[1, 2, 4, 8]);
+        assert!(!lib.pieces.contains_key(&key(&[(0, 2), (480, 2)])));
+        assert!(Library::from_model(b"nope").is_none());
+    }
+
+    #[test]
+    fn the_built_in_model_reads() {
+        let lib = Library::from_model(MODEL).unwrap();
+        assert!(lib.charts(4) > 0 && lib.charts(6) > 0 && lib.charts(8) > 0);
     }
 
     #[test]

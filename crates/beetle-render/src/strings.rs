@@ -1764,9 +1764,9 @@ table! {
         en "Neural + rules: the network picks the lanes but avoids quick repeats on one lane and fast runs on one hand. Another seed gives another chart.",
         ja "ニューラル+ルール: ネットワークが選びつつ、同じレーンの連打と片手に偏った速いノーツを避けます。シードを変えると別の譜面になります。";
     pub HELP_ARRANGE_PRESET_CP =
-        ko "복사: 사람이 만든 채보에서 리듬이 같은 마디(없으면 반 마디, 4분의 1 마디)를 찾아 레인을 그대로 가져와요. 채보 모음 파일(copy_db.txt)이 있어야 하고, 없으면 패턴으로 짜요. 시드를 바꾸면 다른 채보가 나와요.",
-        en "Copied: lanes taken as they are from hand-made charts with the same rhythm, a bar at a time (or half, or a quarter). Needs a chart library (copy_db.txt); without one it is laid out as Patterns. Another seed gives another chart.",
-        ja "コピー: 人が作った譜面からリズムが同じ小節(なければ半小節、4分の1小節)を探し、レーンをそのまま持ってきます。譜面集ファイル(copy_db.txt)が必要で、なければパターンで組みます。シードを変えると別の譜面になります。";
+        ko "복사: 사람이 만든 여러 채보에 함께 나오는 조각 중 리듬이 같은 것(반 마디, 4분의 1 마디, 8분의 1 마디)을 찾아 레인을 그대로 가져와요. 시드를 바꾸면 다른 채보가 나와요.",
+        en "Copied: lanes taken as they are from pieces that several hand-made charts share, with the same rhythm (half a bar, a quarter or an eighth). Another seed gives another chart.",
+        ja "コピー: 人が作った多くの譜面に共通する部分からリズムが同じもの(半小節、4分の1小節、8分の1小節)を探し、レーンをそのまま持ってきます。シードを変えると別の譜面になります。";
     pub HELP_ARRANGE_PRESET_ORIG =
         ko "원본: 원래 채보의 레인을 순서 그대로 옮겨요. 7키는 6K나 8K로, 5키는 6K로 가고, 이웃한 두 건반이 한 레인을 나눠 써요. 8K에서는 스크래치와 화음의 양 끝 건반이 트리거로 가요. 다른 채보와 4K는 복사로 짜요.",
         en "Original: the original chart's lanes carried over in order. 7 keys go to 6K or 8K and 5 keys to 6K, two neighbour keys sharing a lane. On 8K the scratch and a chord's outermost keys go to the triggers. Other charts and 4K are laid out as Copied.",
