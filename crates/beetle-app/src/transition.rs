@@ -327,6 +327,17 @@ impl AppState {
                 }
             }
         }
+        // Plugins load when first wanted (often by the library scan), so
+        // this is looked at every turn, and kept until a menu can show it.
+        if shows_toasts(self.screen) {
+            if let Some(file) = crate::sources::take_stale_plugin() {
+                let text = beetle_render::strings::fill(
+                    beetle_render::strings::TOAST_STALE_PLUGIN(),
+                    &[&file],
+                );
+                show_toast(self, ToastKind::Error, text);
+            }
+        }
     }
 
     /// The toast's pose now, if a toast is showing on the current screen.

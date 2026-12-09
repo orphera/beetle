@@ -3,11 +3,16 @@
 //! `beetle_disc.dll`), loaded the first time one is wanted. A library entry
 //! that is not a BMS folder goes to the first reader that claims it; with no
 //! reader for it, it lists nothing.
+//!
+//! A plugin that arranges charts itself (GFDM) carries its own copy of
+//! `chart-arrange`; one built before the last change to it says so with
+//! another `arrange_stamp`, and the menus show a toast (`take_stale_plugin`),
+//! as they do for a plugin of another ABI version.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
-use source_api::plugin::Plugin;
+use source_api::plugin::{LoadError, Plugin};
 use source_api::SourceReader;
 
 /// The reader that claims `target` (a library entry: a file or a drive).
@@ -57,6 +62,29 @@ fn is_plugin(path: &Path) -> bool {
     name.starts_with("beetle_") && name.ends_with(".dll")
 }
 
+/// The file name of a plugin built with other arranging code or another
+/// ABI version, until the menus show it.
+static STALE: Mutex<Option<String>> = Mutex::new(None);
+
+/// A plugin built from other player code (arranging or ABI), once: its
+/// file name.
+pub fn take_stale_plugin() -> Option<String> {
+    STALE.lock().ok()?.take()
+}
+
+/// Whether a plugin reporting `stamp` was built with other arranging code
+/// than the player's. One that does not arrange (`None`) is not.
+fn is_stale(stamp: Option<u64>) -> bool {
+    stamp.is_some_and(|s| s != chart_arrange::SOURCE_STAMP)
+}
+
+fn mark_stale(path: &Path) {
+    let file = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    if let Ok(mut stale) = STALE.lock() {
+        *stale = file;
+    }
+}
+
 fn load() -> Vec<&'static Plugin> {
     let mut names = Vec::new();
     let mut out = Vec::new();
@@ -78,9 +106,26 @@ fn load() -> Vec<&'static Plugin> {
             match Plugin::load(&path) {
                 Ok(plugin) => {
                     names.push(name);
-                    out.push(&*Box::leak(Box::new(plugin)));
+                    let plugin: &'static Plugin = Box::leak(Box::new(plugin));
+                    let stamp = SourceReader::arrange_stamp(&plugin);
+                    if is_stale(stamp) {
+                        println!(
+                            "[sources] {}: built with other chart-arrange code ({:x?}, player {:x}); rebuild it",
+                            path.display(),
+                            stamp,
+                            chart_arrange::SOURCE_STAMP
+                        );
+                        mark_stale(&path);
+                    }
+                    out.push(plugin);
                 }
-                Err(e) => println!("[sources] {}: not used ({e:?})", path.display()),
+                Err(e) => {
+                    println!("[sources] {}: not used ({e:?})", path.display());
+                    // Another ABI: built from older (or newer) player code.
+                    if matches!(e, LoadError::Version(_)) {
+                        mark_stale(&path);
+                    }
+                }
             }
         }
     }
@@ -97,5 +142,12 @@ mod tests {
         assert!(is_plugin(Path::new("x/Beetle_Other.DLL")));
         assert!(!is_plugin(Path::new("x/d3dcompiler_47.dll")));
         assert!(!is_plugin(Path::new("x/beetle_disc.pdb")));
+    }
+
+    #[test]
+    fn a_plugin_with_other_arranging_code_is_stale() {
+        assert!(!is_stale(None), "a plugin that does not arrange");
+        assert!(!is_stale(Some(chart_arrange::SOURCE_STAMP)));
+        assert!(is_stale(Some(chart_arrange::SOURCE_STAMP ^ 1)));
     }
 }

@@ -74,6 +74,10 @@ pub const MAX_MIX: u8 = 9;
 pub const MAX_RUN: u8 = 6;
 /// Places in a bar `Group::slot` counts.
 pub const BAR_SLOTS: u16 = 960;
+/// A hash of this crate's sources, made when it is built (`build.rs`). A
+/// reader plugin built with other arranging code reports another stamp
+/// (`source_api::SourceReader::arrange_stamp`).
+pub const SOURCE_STAMP: u64 = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 
 pub mod copy;
 mod double;

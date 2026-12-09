@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Raised whenever the calls or their bytes change.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 /// An answer the DLL made, until `beetle_source_free` drops it.
 #[repr(C)]
@@ -67,6 +67,7 @@ enum Op {
     Claims = 4,
     ArrangedKey = 5,
     IsArranged = 6,
+    ArrangeStamp = 7,
     Charts = 10,
     NamesSlug = 11,
     SongNames = 12,
@@ -92,6 +93,7 @@ impl Op {
             Claims,
             ArrangedKey,
             IsArranged,
+            ArrangeStamp,
             Charts,
             NamesSlug,
             SongNames,
@@ -201,6 +203,7 @@ fn serve_call(
             let key: String = r.take().ok_or_else(bad)?;
             return Ok(answer(reader.is_arranged(&key)));
         }
+        Op::ArrangeStamp => return Ok(answer(reader.arrange_stamp())),
         _ => {}
     }
     let handle: u64 = r.take().ok_or_else(bad)?;
@@ -381,6 +384,10 @@ impl SourceReader for &'static Plugin {
         self.ask(w).unwrap_or(false)
     }
 
+    fn arrange_stamp(&self) -> Option<u64> {
+        self.ask(request(Op::ArrangeStamp)).ok().flatten()
+    }
+
     fn open(&self, source: &str) -> Result<Box<dyn Source>, SourceError> {
         let mut w = request(Op::OpenSource);
         w.put(&source.to_string());
@@ -524,6 +531,9 @@ mod tests {
         fn arranged_key(&self, key: &str, arrange: &str) -> Option<String> {
             Some(format!("{key}@{arrange}"))
         }
+        fn arrange_stamp(&self) -> Option<u64> {
+            Some(42)
+        }
         fn open(&self, source: &str) -> Result<Box<dyn Source>, SourceError> {
             match source {
                 "a.iso" => Ok(Box::new(FakeSource)),
@@ -638,6 +648,10 @@ mod tests {
         w.put(&("k".to_string(), "4k".to_string()));
         let key: Option<String> = Reader(&ask(w).unwrap()).take().unwrap();
         assert_eq!(key.as_deref(), Some("k@4k"));
+        let stamp: Option<u64> = Reader(&ask(request(Op::ArrangeStamp)).unwrap())
+            .take()
+            .unwrap();
+        assert_eq!(stamp, Some(42));
         // A closed handle is gone.
         ask(on(Op::Close, chart)).unwrap();
         assert_eq!(ask(on(Op::Bms, chart)), Err(SourceError::NotFound));

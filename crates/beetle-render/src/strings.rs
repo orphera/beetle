@@ -176,6 +176,11 @@ table! {
         ko "설치되지 않은 패키지 {}개 ({} 외) / bpm install로 설치하세요",
         en "{} packages not installed ({} and others) / install with bpm install",
         ja "未インストールのパッケージ {}件（{} ほか） / bpm install でインストールしてください";
+    /// `{}` is the plugin's file name (`beetle_disc.dll`).
+    pub TOAST_STALE_PLUGIN =
+        ko "{} 플러그인이 오래됐어요 (편곡 코드가 달라요) / 다시 빌드하세요",
+        en "{} plugin is out of date (other arranging code) / rebuild it",
+        ja "{} プラグインが古いです（編曲コードが違います） / ビルドし直してください";
     /// `{}` is the file name.
     pub TOAST_OPEN_FAILED =
         ko "곡을 열지 못했어요: {}",

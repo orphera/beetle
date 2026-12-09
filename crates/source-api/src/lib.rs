@@ -56,6 +56,14 @@ pub trait SourceReader: Send + Sync {
         let _ = key;
         false
     }
+
+    /// The stamp of the arranging code the reader was built with
+    /// (`chart_arrange::SOURCE_STAMP`), when it arranges charts itself. The
+    /// player warns when it differs from its own: a plugin built before the
+    /// last change to the arranging.
+    fn arrange_stamp(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// A source's songs.
