@@ -7,9 +7,10 @@
 //! hand, and on keyboard charts a one-hand trill gone on too long (the note
 //! to the other hand; on 4K a pair split between the hands to one hand) and,
 //! with three keys a hand (6K, 8K's inner six), a hand on all three at once
-//! (the key nearest the middle to the other hand); a note moved off its lane
-//! does not go on to an anchor on a keyboard chart. On 8K the outer lanes
-//! take only triggers.
+//! (the key nearest the middle to the other hand); on a keyboard chart a
+//! note goes back to the lane its own sound hit an eighth before, keeps off
+//! one another sound hit so, and does not go on to an anchor. On 8K the
+//! outer lanes take only triggers.
 //!
 //! The rates come from hand-made charts measured chunk by chunk
 //! (`docs/plans/2026-11-22-chart-learning-plan.md` 4절).
@@ -29,7 +30,9 @@ const SHAPE_BARS: u32 = 4;
 /// many lanes further away to `Lay::nearest`.
 const ANCHOR_GAP_MS: i64 = 230;
 const ANCHOR_FREE: u8 = 4;
-const ANCHOR_AWAY: u32 = 3;
+const ANCHOR_AWAY: i32 = 3;
+const JACK_AWAY: i32 = 1;
+const SAME_PULL: i32 = 3;
 /// Two notes closer than this on one hand are a forced 따닥이.
 const DDADAK_MS: i64 = 90;
 /// 8K: the most triggers, as a share of the groups.
@@ -126,6 +129,8 @@ struct Lay {
     /// Keyboard charts: each lane's hits in a row, each `ANCHOR_GAP_MS` or
     /// less after the last (an anchor when it goes on).
     run: [u8; MAX_LANES],
+    /// Each lane's last sound (`sound`).
+    snd: [u32; MAX_LANES],
 }
 
 /// `voc`: a chord figure under way: split stairs (where the pair is and
@@ -143,8 +148,9 @@ struct Fig {
 
 impl Lay {
     /// Records a hit on `lane` at `ms`.
-    fn hit(&mut self, lane: u8, ms: i64) {
+    fn hit(&mut self, lane: u8, ms: i64, snd: u32) {
         let l = lane as usize;
+        self.snd[l] = snd;
         self.run[l] = if ms - self.last[l] <= ANCHOR_GAP_MS {
             self.run[l].saturating_add(1)
         } else {
@@ -164,25 +170,28 @@ impl Lay {
     }
 
     /// The inner lane nearest `want` that is free at `ms` and not in
-    /// `taken`, the same hand first.
-    fn nearest(&self, want: u8, ms: i64, taken: u16) -> Option<u8> {
+    /// `taken`, the same hand first. On a keyboard chart, a lane `snd` hit an
+    /// eighth or less before is nearer (hand-made charts with key sounds
+    /// jack one sound far more than two: 37% of their eighth jacks are of
+    /// another sound), and one another sound hit so, or that would go on to
+    /// an anchor, further.
+    fn nearest(&self, want: u8, ms: i64, taken: u16, snd: u32) -> Option<u8> {
         let ok = |l: u8| taken & (1 << l) == 0 && self.free(l, ms);
         let mut by: Vec<u8> = self.inner.iter().copied().filter(|&l| ok(l)).collect();
         by.sort_by_key(|&l| {
-            let d = (l as i32 - want as i32).unsigned_abs();
-            // A keyboard chart: not a lane that would go on to an anchor if
-            // another will do.
-            let anchor = self.keys
-                && self.run[l as usize] >= ANCHOR_FREE
-                && ms - self.last[l as usize] <= ANCHOR_GAP_MS;
-            (
-                d + if self.hand(l) == self.hand(want) {
-                    0
-                } else {
-                    1
-                } + if anchor { ANCHOR_AWAY } else { 0 },
-                l,
-            )
+            let i = l as usize;
+            let d = (l as i32 - want as i32).abs() + (self.hand(l) != self.hand(want)) as i32;
+            let recent = self.keys && ms - self.last[i] <= ANCHOR_GAP_MS;
+            let same = recent && self.snd[i] == snd;
+            let anchor = recent && !same && self.run[i] >= ANCHOR_FREE;
+            let by_sound = if same {
+                -SAME_PULL
+            } else if recent {
+                JACK_AWAY
+            } else {
+                0
+            };
+            (d + by_sound + if anchor { ANCHOR_AWAY } else { 0 }, l)
         });
         by.first().copied()
     }
@@ -560,8 +569,20 @@ pub(crate) fn arrange(
     jack_ms: f64,
     groups: &[Group],
     fixed: Option<&[Vec<Option<u8>>]>,
+    sounds: Option<&crate::Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
+    // A keyboard chart's notes by voice for the lanes' memory (`Lay::snd`):
+    // the key sound's instrument and pitch when measured, else the sound.
+    let voices = match (kind, sounds) {
+        (Source::Keys { .. }, Some(s)) => crate::intent::voices(s),
+        _ => Default::default(),
+    };
+    let voice_of = |note: &Note| {
+        voices
+            .get(&note.key)
+            .map_or(sound(kind, note), |&v| 0x8000_0000 | v)
+    };
     // Notes whose lane is decided already (the trigger layer's plan): kept,
     // and the rest laid around them; no triggers of its own then.
     let fixed_at = |gi: usize, i: usize| fixed.and_then(|f| f[gi][i]);
@@ -584,6 +605,7 @@ pub(crate) fn arrange(
         keys: matches!(kind, Source::Keys { .. }),
         trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
         run: [0; MAX_LANES],
+        snd: [u32::MAX; MAX_LANES],
     };
     let half = BAR_SLOTS / 2;
     let own: Vec<usize> = (0..groups.len())
@@ -787,7 +809,7 @@ pub(crate) fn arrange(
                     if n == 8 && (l == 0 || l == 7) {
                         hide.push(side_of(l));
                     } else {
-                        lay.hit(l, g.ms);
+                        lay.hit(l, g.ms, voice_of(note));
                         if note.hold_ms > 0 {
                             lay.held[l as usize] = g.ms + note.hold_ms as i64;
                         }
@@ -849,7 +871,8 @@ pub(crate) fn arrange(
                         w = (n - 1 - w as usize) as u8;
                     }
                 }
-                if let Some(l) = lay.nearest(w, g.ms, taken) {
+                let v = voice_of(&g.notes[items[j].i]);
+                if let Some(l) = lay.nearest(w, g.ms, taken, v) {
                     if hide.iter().any(|&side| (taken | 1 << l) & side == side) {
                         continue;
                     }
@@ -871,7 +894,7 @@ pub(crate) fn arrange(
             for j in s..t {
                 if let Some(l) = got[j] {
                     let note = &g.notes[items[j].i];
-                    lay.hit(l, g.ms);
+                    lay.hit(l, g.ms, voice_of(note));
                     if note.hold_ms > 0 {
                         lay.held[l as usize] = g.ms + note.hold_ms as i64;
                     }
@@ -1067,6 +1090,7 @@ mod tests {
             keys: false,
             trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
             run: [0; MAX_LANES],
+            snd: [u32::MAX; MAX_LANES],
         }
     }
 

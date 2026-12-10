@@ -20,6 +20,7 @@
 //!   one hand on all its lanes, are only where a hand has three lanes or more.
 //! - `GFDM=<disc image>` checks GFDM charts arranged by the disc plugin
 //!   (`gfdm`).
+//! - `src` (8 lanes) is the original's own lanes, scratch and seven keys.
 //! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only;
 //!   `DUMP=34-36` prints those bars note by note, the original beside each
 //!   arrangement.
@@ -607,21 +608,6 @@ fn bms_file(report: &mut Report, path: &Path) {
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let lay = |preset: &str| {
-        if preset == "chart" {
-            return (mode == self::mode()).then(|| placed(&chart, &timing));
-        }
-        let a = arrangement(preset)?;
-        arrange_chart::arrange_chart(
-            &chart,
-            &timing,
-            mode,
-            chart.header.difficulty,
-            &a,
-            Some(&sounds),
-        )
-        .map(|c| placed(&c, &timing))
-    };
     let title = format!(
         "{} ({}, {} notes)",
         name, chart.header.title, chart.total_notes_count
@@ -645,7 +631,27 @@ fn bms_file(report: &mut Report, path: &Path) {
         ps.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         ps
     };
-    report.chart(&title, &sounds, Some(original), &lay);
+    let lay = |preset: &str| {
+        if preset == "chart" {
+            return (mode == self::mode()).then(|| placed(&chart, &timing));
+        }
+        // The original's own lanes on 8 (scratch and seven keys), a
+        // hand-made chart with its key sounds.
+        if preset == "src" {
+            return (lane_count() == 8).then(|| original.clone());
+        }
+        let a = arrangement(preset)?;
+        arrange_chart::arrange_chart(
+            &chart,
+            &timing,
+            mode,
+            chart.header.difficulty,
+            &a,
+            Some(&sounds),
+        )
+        .map(|c| placed(&c, &timing))
+    };
+    report.chart(&title, &sounds, Some(original.clone()), &lay);
 }
 
 /// The GFDM charts of the disc image `iso`, arranged by the disc plugin

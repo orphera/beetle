@@ -1811,7 +1811,7 @@ pub fn arrange_with_sounds(
         // B54 T4: the trigger layer first, the main lanes around it.
         let fixed = trigger::plan(kind, groups, a.dbl);
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
-        let mut lanes = pattern::arrange(&a, kind, jack, groups, Some(&fixed));
+        let mut lanes = pattern::arrange(&a, kind, jack, groups, Some(&fixed), sounds);
         trigger::lend_to_runs(groups, &mut lanes);
         trigger::unjack(groups, &mut lanes);
         return lanes;
@@ -1857,17 +1857,24 @@ fn arrange_base(
         if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
             return lanes;
         }
-        return pattern::arrange(&a, kind, jack, groups, None);
+        return pattern::arrange(&a, kind, jack, groups, None, sounds);
     }
     if a.copy {
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
         if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
             return lanes;
         }
-        return pattern::arrange(&a, kind, jack, groups, None);
+        return pattern::arrange(&a, kind, jack, groups, None, sounds);
     }
     if a.pat {
-        return pattern::arrange(&a, kind, a.jack_ms.unwrap_or(jack_ms) as f64, groups, None);
+        return pattern::arrange(
+            &a,
+            kind,
+            a.jack_ms.unwrap_or(jack_ms) as f64,
+            groups,
+            None,
+            sounds,
+        );
     }
     if a.nn {
         if a.rule {

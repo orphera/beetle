@@ -266,6 +266,25 @@ fn instruments(sounds: &Sounds) -> std::collections::HashMap<u16, u16> {
     out
 }
 
+/// Each key sound's voice: keys of one instrument (`instruments`) and, for
+/// a clear pitch, the same semitone share one, so slices of a sampled line
+/// count as the sound they are.
+pub(crate) fn voices(sounds: &Sounds) -> std::collections::HashMap<u16, u32> {
+    let inst = instruments(sounds);
+    sounds
+        .iter()
+        .map(|(&k, s)| {
+            let clear = s[CLARITY] >= TONE && s[PITCH] > 0.0;
+            let pitch = if clear {
+                s[PITCH].round().clamp(0.0, 254.0) as u32
+            } else {
+                0xff
+            };
+            (k, (inst[&k] as u32) << 8 | pitch)
+        })
+        .collect()
+}
+
 /// Runs of times an eighth apart or closer, at least `min` long, among the
 /// notes `pick` takes (`gap` the widest step).
 fn runs(ns: &[N], pick: impl Fn(&N) -> bool, gap: f64, min: usize) -> Vec<Vec<usize>> {
