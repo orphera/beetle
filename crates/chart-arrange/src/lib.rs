@@ -62,12 +62,13 @@
 //! | `r<0-9>` | how much seeded noise goes into the costs; 0 none |
 //! | `s<seed>` | the seed (decimal); means nothing without `r` or `vary` |
 //!
-//! Keyboard charts are searched with two more costs, always on: a hand's
+//! Keyboard charts are searched with three more costs, always on: a hand's
 //! single notes going back and forth between two lanes about a sixteenth
-//! apart cost after four (a one-hand trill, `hand_trills`), and on 4K two
-//! notes together split between the hands right after another quick pair
-//! split so (both hands trilling: 13 24 13) cost more than one hand each in
-//! turn (12 34), as hand-made 4K charts lay it.
+//! apart cost after four (a one-hand trill, `hand_trills`); a lane hit about
+//! every eighth costs after four hits (an anchor; not one sound kept on its
+//! lane); and on 4K two notes together split between the hands right after
+//! another quick pair split so (both hands trilling: 13 24 13) cost more
+//! than one hand each in turn (12 34), as hand-made 4K charts lay it.
 
 /// The 8K neural arrangement's long triggers (`side`, B42); off since B45.
 const SIDES_ON: bool = false;
@@ -751,6 +752,12 @@ const JUMP_TRILL: f64 = 150.0;
 /// row are free, and each more costs `HAND_TRILL`.
 const TRILL_MS: i64 = 140;
 pub(crate) const TRILL_FREE: u8 = 4;
+/// Keyboard charts: hits on a lane this close one after another (about an
+/// eighth) make an anchor; this many in a row are free, and each more costs
+/// `ANCHOR`.
+const ANCHOR_MS: i64 = 230;
+const ANCHOR_FREE: u8 = 4;
+const ANCHOR: f64 = 200.0;
 const HAND_TRILL: f64 = 30.0;
 
 /// Each hand's trill (`State::trill`) after a group on the lanes `mask` at
@@ -854,6 +861,9 @@ struct State {
     /// lane before, and how many quick single notes in a row went back and
     /// forth between those two (a one-hand trill).
     trill: [(i64, u8, u8, u8); 2],
+    /// Keyboard charts: each lane's hits in a row, each `ANCHOR_MS` or less
+    /// after the last.
+    streak: [u8; MAX_LANES],
     /// The last outer-lane hit (`edge`, `trig`) and its side (0 left, 1
     /// right, 2 both).
     edge_ms: i64,
@@ -1982,6 +1992,7 @@ fn search(
         run: 0,
         mask: 0,
         trill: [(never, u8::MAX, u8::MAX, 0); 2],
+        streak: [0; MAX_LANES],
         edge_ms: never,
         edge_side: 2,
         cost: 0.0,
@@ -2004,7 +2015,7 @@ fn search(
     // Per group, reused: each state's note-by-lane costs, the candidates.
     let mut costs: Vec<f64> = Vec::new();
     let mut next: Vec<(f64, u32, u16)> = Vec::new();
-    type Sig = (u16, [u8; MAX_LANES], u8, u8, u8, [i64; MAX_LANES], u8);
+    type Sig = (u16, [u8; MAX_LANES], u8, u8, u8, [i64; MAX_LANES], u8, u8);
     let keys = matches!(kind, Source::Keys { .. });
     let mut seen: std::collections::HashSet<Sig> = std::collections::HashSet::new();
 
@@ -2103,6 +2114,15 @@ fn search(
                         cost += JACK_BASE + JACK * (jack - gap) / jack;
                     } else if tripled == Some(l) && gap < repeat_ms as f64 {
                         cost += JACK_BASE;
+                    }
+                    // A keyboard chart's lane hit on and on about every
+                    // eighth (an anchor), but for one sound kept on its lane.
+                    if keys
+                        && gap <= ANCHOR_MS as f64
+                        && s.streak[l] >= ANCHOR_FREE
+                        && double != Some(l)
+                    {
+                        cost += ANCHOR * (s.streak[l] + 1 - ANCHOR_FREE) as f64;
                     }
                     if let Some(t) = target {
                         cost += prefer * (l as f64 - t).abs();
@@ -2249,6 +2269,19 @@ fn search(
                 s.trill
             };
             let trill_sig = trill[0].3.min(TRILL_FREE + 1) * 8 + trill[1].3.min(TRILL_FREE + 1);
+            let mut streak = s.streak;
+            if keys {
+                for l in (0..n).filter(|l| mask & 1 << l != 0) {
+                    streak[l] = if g.ms - s.last[l] <= ANCHOR_MS {
+                        streak[l].saturating_add(1)
+                    } else {
+                        1
+                    };
+                }
+            }
+            let streak_sig = (0..n)
+                .filter(|&l| streak[l] >= ANCHOR_FREE)
+                .fold(0u8, |m, l| m | 1 << l);
             // The lanes held after this group, and to when.
             let fit = mask.count_ones() as usize;
             let mut held = [0i64; MAX_LANES];
@@ -2273,6 +2306,7 @@ fn search(
                 edge_sig,
                 held,
                 trill_sig,
+                streak_sig,
             )) {
                 continue;
             }
@@ -2288,6 +2322,7 @@ fn search(
             t.run = run;
             t.mask = mask;
             t.trill = trill;
+            t.streak = streak;
             t.edge_ms = edge_ms;
             t.edge_side = edge_side;
             for (&i, lane) in chosen().zip(lanes()) {
