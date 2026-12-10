@@ -12,8 +12,8 @@
 //!    answer between the call's notes: sounds with no clear pitch, and low
 //!    stabs between a melody's notes. A bar's first half answers on the left
 //!    trigger, its second on the right, a couplet. A sound that keeps the beat
-//!    (`pulse`) is not an answer: it plays by itself, and calls on the keys
-//!    only in bars where nothing else does.
+//!    (`pulse`) is not an answer: it goes under the calls (rule 9), and calls
+//!    with them in bars where little else does.
 //! 1. Higher is further right: the keys follow the pitch against the bar's
 //!    middle pitch, so the melody's shape is drawn as it is (by the order of
 //!    the pitches when there are more than the keys).
@@ -27,6 +27,11 @@
 //!    already move in sixteenths, a roll trills only on the eighths.
 //! 8. A stream of single notes quicker than eighths goes hand to hand,
 //!    each hand by pitch over its own three keys (`hands`).
+//! 9. Nothing the original asks to hit is dropped for the rules above: the
+//!    beat, answers at the same time as a call and answers past a half bar's
+//!    share go on the keys the calls leave, one key an instrument, the
+//!    instruments that take turns on different hands (`want_fills`), where
+//!    they find their key free without moving a call (`fill`).
 //!
 //! (Rule 5 of the plan, both triggers on a phrase's first crash, is left out:
 //! it needs a note of no sound.) Other lane counts and GFDM parts are not
@@ -63,7 +68,7 @@ const STEP: f64 = 2.0;
 /// The share of the song in which answers stay on eighths (rule 7).
 const EARLY: f64 = 0.25;
 /// Answers a half bar keeps at most, early and later (rule 7): the rest
-/// play by themselves.
+/// go on the keys (rule 9).
 const ANSWERS: [usize; 2] = [2, 3];
 /// Hits of one instrument a bar, on eighths, no further apart than a
 /// quarter and through the bar, from which it keeps the beat when the next
@@ -78,6 +83,8 @@ const FEW: usize = 6;
 /// Single calls quicker than an eighth from which they go hand to hand
 /// (rule 8).
 const STREAM_MIN: usize = 4;
+/// Lanes a time holds at most with a fill on it (rule 9).
+const FILL_KEYS: u32 = 3;
 /// Slots of an eighth.
 const SLOT8: u16 = BAR_SLOTS / 8;
 
@@ -88,6 +95,9 @@ enum Role {
     Answer,
     Roll,
     Pulse,
+    /// An answer at the same time as a call: it goes with the beat on the
+    /// keys (`want_fills`), as a pulse does.
+    With,
     /// Plays by itself.
     Sound,
 }
@@ -158,6 +168,7 @@ pub(crate) fn arrange(
     budget(&mut ns, early);
     want_triggers(&mut ns);
     want_keys(&mut ns);
+    want_fills(&mut ns);
     Some(lay(&ns, jack, groups))
 }
 
@@ -526,7 +537,7 @@ fn between(ns: &mut [N]) {
         if called {
             for n in &mut ns[k..end] {
                 if n.role == Role::Answer {
-                    n.role = Role::Sound;
+                    n.role = Role::With;
                 }
             }
         }
@@ -581,7 +592,7 @@ fn budget(ns: &mut [N], early: impl Fn(&N) -> bool) {
         let keep: Vec<f64> = times.iter().take(cap).map(|t| t.0).collect();
         for &k in ks.iter() {
             if !keep.iter().any(|&t| (t - ns[k].t).abs() < EPS) {
-                ns[k].role = Role::Sound;
+                ns[k].role = Role::With;
             }
         }
     }
@@ -715,6 +726,80 @@ fn hands(ns: &mut [N], start: usize, end: usize) {
     }
 }
 
+/// The beat under the calls (rule 9): what keeps the beat and what sounds
+/// with a call is not dropped (the chart would lose a third of its notes,
+/// 2026-12-10) but goes on the keys the bar's calls use least, one key an
+/// instrument, the lower ones to the left, so it reads as a layer of its
+/// own. `fill` lays it where it is free.
+fn want_fills(ns: &mut [N]) {
+    let height = |n: &N| n.pitch.unwrap_or(n.bright * 6.0);
+    let mut start = 0;
+    while start < ns.len() {
+        let bar = ns[start].bar;
+        let end = start + ns[start..].iter().take_while(|n| n.bar == bar).count();
+        let mut used = [0usize; 8];
+        // Each fill instrument: its lowest height and its hits' slots.
+        let mut insts: Vec<(u16, f64, Vec<u16>)> = Vec::new();
+        for n in &ns[start..end] {
+            match n.role {
+                Role::Call | Role::Stair => used[n.want as usize] += 1,
+                Role::Pulse | Role::With => match insts.iter_mut().find(|x| x.0 == n.inst) {
+                    Some(x) => {
+                        x.1 = x.1.min(height(n));
+                        x.2.push(n.slot);
+                    }
+                    None => insts.push((n.inst, height(n), vec![n.slot])),
+                },
+                _ => {}
+            }
+        }
+        if !insts.is_empty() {
+            insts.sort_by(|a, b| a.1.total_cmp(&b.1));
+            insts.truncate(KEYS.len());
+            // The hands: instruments that hit together share a hand, ones
+            // that take turns (a kick on the beat, a hat off it) go hand to
+            // hand and never trill in one. The lowest starts on the left.
+            let mut hand = vec![false; insts.len()];
+            let (mut on_l, mut on_r): (Vec<u16>, Vec<u16>) = (insts[0].2.clone(), Vec::new());
+            for (i, x) in insts.iter().enumerate().skip(1) {
+                let share = |on: &[u16]| x.2.iter().filter(|s| on.contains(s)).count();
+                let right =
+                    share(&on_r) > share(&on_l) || on_r.is_empty() && share(&on_l) * 2 < x.2.len();
+                hand[i] = right;
+                if right { &mut on_r } else { &mut on_l }.extend(&x.2);
+            }
+            // One hand only: the one the calls use less.
+            if !hand.contains(&true) {
+                let l: usize = used[1..4].iter().sum();
+                let r: usize = used[4..7].iter().sum();
+                hand.fill(r < l);
+            }
+            // Each instrument its own key, the one the calls use least on
+            // its hand, the lower instruments further left.
+            let mut keys = vec![0u8; insts.len()];
+            for side in [false, true] {
+                let from = if side { &KEYS[3..] } else { &KEYS[..3] };
+                let who: Vec<usize> = (0..insts.len()).filter(|&i| hand[i] == side).collect();
+                let mut ks: Vec<u8> = from.to_vec();
+                ks.sort_by_key(|&k| (used[k as usize], k));
+                ks.truncate(who.len().min(3));
+                ks.sort_unstable();
+                for (r, &i) in who.iter().enumerate() {
+                    keys[i] = ks[r.min(ks.len() - 1)];
+                }
+            }
+            for n in &mut ns[start..end] {
+                if matches!(n.role, Role::Pulse | Role::With) {
+                    if let Some(i) = insts.iter().position(|x| x.0 == n.inst) {
+                        n.want = keys[i];
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+}
+
 /// Lays `idx` over `keys` by pitch: the lowest to the first key, the
 /// highest to the last. Pitches no more than the keys go at least a
 /// semitone a key around the middle of their range, by how far apart they
@@ -785,7 +870,7 @@ fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
         let end = k + ns[k..].iter().take_while(|n| n.g == g).count();
         let ms = ns[k].ms;
         let mut order: Vec<usize> = (k..end)
-            .filter(|&j| !matches!(ns[j].role, Role::Sound | Role::Pulse))
+            .filter(|&j| !matches!(ns[j].role, Role::Sound | Role::Pulse | Role::With))
             .collect();
         // Triggers first, then stairs, then the calls low to high.
         order.sort_by_key(|&j| {
@@ -816,7 +901,47 @@ fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
         }
         k = end;
     }
+    fill(ns, jack, &mut out);
     out
+}
+
+/// The fills (`want_fills`) where they find their key free with the calls
+/// laid: no jack on either side, the time's keys not hidden, else they
+/// play by themselves. They never move a call.
+fn fill(ns: &[N], jack: f64, out: &mut [Vec<Option<u8>>]) {
+    let mut times: [Vec<i64>; 8] = Default::default();
+    let mut held: Vec<(i64, i64)> = Vec::new();
+    for n in ns {
+        if let Some(l) = out[n.g][n.i] {
+            times[l as usize].push(n.ms);
+            if n.hold > 0 {
+                held.push((n.ms, n.ms + n.hold as i64));
+            }
+        }
+    }
+    let mask =
+        |out: &[Vec<Option<u8>>], g: usize| out[g].iter().flatten().fold(0u16, |m, &l| m | 1 << l);
+    for n in ns
+        .iter()
+        .filter(|n| matches!(n.role, Role::Pulse | Role::With))
+    {
+        let l = n.want;
+        if !KEYS.contains(&l) || held.iter().any(|&(a, b)| a <= n.ms && n.ms <= b) {
+            continue;
+        }
+        let ts = &mut times[l as usize];
+        let at = ts.partition_point(|&t| t < n.ms);
+        let near = |t: Option<&i64>| t.is_some_and(|&t| ((t - n.ms).abs() as f64) < jack);
+        if near(at.checked_sub(1).and_then(|p| ts.get(p))) || near(ts.get(at)) {
+            continue;
+        }
+        let taken = mask(out, n.g) | 1 << l;
+        if crate::hides(8, taken, 0) || taken.count_ones() > FILL_KEYS {
+            continue;
+        }
+        ts.insert(at, n.ms);
+        out[n.g][n.i] = Some(l);
+    }
 }
 
 fn pick(st: &Lanes, w: u8, ms: i64, taken: u16) -> Option<u8> {
@@ -913,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drum_roll_trills_and_a_beat_plays_by_itself() {
+    fn a_drum_roll_trills_and_a_beat_keeps_one_key_under_the_melody() {
         // Bars 0..4 a drum on every quarter (a beat) under a melody in
         // eighths; bar 12 a sixteenth roll of the drum.
         let mut groups = Vec::new();
@@ -935,9 +1060,18 @@ mod tests {
             groups.push(group(12, x * SLOT16, &[(50, 1)]));
         }
         let out = lay_out(&groups);
-        // The beat (bars 0..4) plays by itself, the melody is on the keys.
-        assert_eq!(out[0][0], None, "{out:?}");
-        assert!(out[0][1].is_some());
+        // The beat (bars 0..4) is not dropped: it keeps one key of its own
+        // (not a trigger), and the melody keeps its keys.
+        let beat: Vec<Option<u8>> = (0..16).map(|q| out[2 * q][0]).collect();
+        assert!(
+            beat.iter()
+                .all(|&l| l == beat[0] && l.is_some_and(|l| KEYS.contains(&l))),
+            "{beat:?}"
+        );
+        let melody: Vec<u8> = (0..32)
+            .map(|e| out[e][if e % 2 == 0 { 1 } else { 0 }].unwrap())
+            .collect();
+        assert!(melody.iter().all(|&l| Some(l) != beat[0]), "{melody:?}");
         // The roll trills between the triggers.
         let roll: Vec<Option<u8>> = out[out.len() - 8..].iter().map(|l| l[0]).collect();
         for w in roll.windows(2) {
