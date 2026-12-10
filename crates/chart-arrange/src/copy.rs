@@ -49,6 +49,13 @@ const NOISE: f64 = 0.5;
 /// or sooner after a note of another sound (a jack hand-made charts keep
 /// for a sound played again): IIDX 8.7% of notes, `cp` without it 12.2%.
 const JACK8: f64 = 2.5;
+/// 4K keyboard charts: hits on a lane an eighth or less one after another
+/// make an anchor; past this many in a row, each hit of another sound counts
+/// against a piece this much. Copies had 1.4 times the anchors of DJMAX 4B
+/// charts as dense; on 6K and 8K they have fewer than hand-made charts, and
+/// the cost only brought more jacks.
+const ANCHOR_FREE: u8 = 4;
+const ANCHOR: f64 = 10.0;
 /// An eighth of a bar, in slots.
 const EIGHTH: i64 = BAR_SLOTS as i64 / 8;
 /// Score for each nat of how likely a piece's first groups follow the lanes
@@ -771,6 +778,8 @@ struct Lay<'a> {
     /// and with which sound.
     at: [i64; MAX_LANES],
     key: [u32; MAX_LANES],
+    /// Each lane's hits in a row, each an eighth or less after the last.
+    run: [u8; MAX_LANES],
     rng: SplitMix64,
     kind: Source,
     /// The last two groups laid, oldest first: where (`place_at`) and lanes.
@@ -881,6 +890,32 @@ impl Lay<'_> {
         count
     }
 
+    /// 4K keyboard charts: hits `masks` lays that go on to an anchor (more
+    /// than `ANCHOR_FREE` an eighth or less apart) with another sound.
+    fn anchors(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> usize {
+        if self.n != 4 || !matches!(self.kind, Source::Keys { .. }) {
+            return 0;
+        }
+        let (mut at, mut key, mut run) = (self.at, self.key, self.run);
+        let mut count = 0;
+        for (&gi, &m) in gs.iter().zip(masks) {
+            let g = &groups[gi];
+            let t = place_at(g);
+            for (i, l) in self.place(g, m) {
+                let (l, k) = (l as usize, sound(self.kind, &g.notes[i]));
+                run[l] = if t - at[l] <= EIGHTH {
+                    run[l].saturating_add(1)
+                } else {
+                    1
+                };
+                count += (run[l] > ANCHOR_FREE && key[l] != k) as usize;
+                at[l] = t;
+                key[l] = k;
+            }
+        }
+        count
+    }
+
     /// How well `masks` lays sounds as hand-made charts do by the lanes they
     /// took lately (`voice_score` for each note).
     fn voicing(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
@@ -972,6 +1007,12 @@ impl Lay<'_> {
                 }
                 out[gi][i] = Some(l);
                 self.last[l as usize] = g.ms;
+                let r = &mut self.run[l as usize];
+                *r = if place_at(g) - self.at[l as usize] <= EIGHTH {
+                    r.saturating_add(1)
+                } else {
+                    1
+                };
                 self.at[l as usize] = place_at(g);
                 self.key[l as usize] = sound(self.kind, &g.notes[i]);
                 let hold = g.notes[i].hold_ms;
@@ -1091,6 +1132,7 @@ impl Lay<'_> {
                     score += MOTION * self.motion(groups, gs, &masks);
                 }
                 score -= JACK8 * self.jacks8(groups, gs, &masks) as f64;
+                score -= ANCHOR * self.anchors(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
                 if !off("voice") {
                     score += VOICE * self.voicing(groups, gs, &masks);
@@ -1129,6 +1171,7 @@ impl Lay<'_> {
             }
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
+                - ANCHOR * self.anchors(groups, &[gi], &[m]) as f64
                 + if off("voice") {
                     0.0
                 } else {
@@ -1222,6 +1265,7 @@ fn run(
         held: [i64::MIN / 4; MAX_LANES],
         at: [i64::MIN / 4; MAX_LANES],
         key: [0; MAX_LANES],
+        run: [0; MAX_LANES],
         rng: SplitMix64::new(a.seed ^ 0x636f_7079),
         kind,
         hist: [(0, 0); 2],
