@@ -830,11 +830,28 @@ fn spread(ns: &mut [N], idx: &[usize], keys: &[u8]) {
     }
 }
 
+/// Hits on a key this close one after another (about an eighth) make an
+/// anchor; past this many in a row, a call of another sound moves to a
+/// key beside it (DJMAX 8B: anchors 4.4 a thousand notes).
+const ANCHOR_MS: i64 = 230;
+const ANCHOR_FREE: u8 = 4;
+
+/// A note's sound for anchors: its instrument and pitch.
+type Voice = (u16, Option<i64>);
+
+fn voice(n: &N) -> Voice {
+    (n.inst, n.pitch.map(|p| p.round() as i64))
+}
+
 /// What each lane holds while the groups are laid.
 struct Lanes {
     jack: f64,
     last: [i64; 8],
     held: [i64; 8],
+    /// Each lane's hits in a row, each `ANCHOR_MS` or less after the last,
+    /// and the sound of its last.
+    run: [u8; 8],
+    voice: [Voice; 8],
 }
 
 impl Lanes {
@@ -844,6 +861,13 @@ impl Lanes {
             && taken & (1 << l) == 0
             && self.held[i] < ms
             && (ms - self.last[i]) as f64 >= self.jack
+    }
+
+    /// Whether a hit of `v` on `l` at `ms` goes on to an anchor of more
+    /// than one sound.
+    fn anchors(&self, l: u8, ms: i64, v: Voice) -> bool {
+        let i = l as usize;
+        self.run[i] >= ANCHOR_FREE && ms - self.last[i] <= ANCHOR_MS && self.voice[i] != v
     }
 
     fn hides(&self, mask: u16, ms: i64) -> bool {
@@ -863,6 +887,8 @@ fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
         jack,
         last: [i64::MIN / 2; 8],
         held: [i64::MIN / 2; 8],
+        run: [0; 8],
+        voice: [(u16::MAX, None); 8],
     };
     let mut k = 0;
     while k < ns.len() {
@@ -885,7 +911,8 @@ fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
         let mut taken = 0u16;
         for j in order {
             let n = &ns[j];
-            let lane = pick(&st, n.want, ms, taken).filter(|&l| !st.hides(taken | 1 << l, ms));
+            let lane =
+                pick(&st, n.want, ms, taken, voice(n)).filter(|&l| !st.hides(taken | 1 << l, ms));
             if let Some(l) = lane {
                 taken |= 1 << l;
                 out[n.g][n.i] = Some(l);
@@ -893,6 +920,13 @@ fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
         }
         for j in k..end {
             if let Some(l) = out[ns[j].g][ns[j].i] {
+                let i = l as usize;
+                st.run[i] = if ms - st.last[i] <= ANCHOR_MS {
+                    st.run[i].saturating_add(1)
+                } else {
+                    1
+                };
+                st.voice[i] = voice(&ns[j]);
                 st.last[l as usize] = ms;
                 if ns[j].hold > 0 {
                     st.held[l as usize] = ms + ns[j].hold as i64;
@@ -944,8 +978,9 @@ fn fill(ns: &[N], jack: f64, out: &mut [Vec<Option<u8>>]) {
     }
 }
 
-fn pick(st: &Lanes, w: u8, ms: i64, taken: u16) -> Option<u8> {
-    if st.free(w, ms, taken) {
+fn pick(st: &Lanes, w: u8, ms: i64, taken: u16, v: Voice) -> Option<u8> {
+    let key = KEYS.contains(&w);
+    if st.free(w, ms, taken) && !(key && st.anchors(w, ms, v)) {
         return Some(w);
     }
     if w == LT || w == RT {
@@ -956,8 +991,15 @@ fn pick(st: &Lanes, w: u8, ms: i64, taken: u16) -> Option<u8> {
     }
     let hand = |l: u8| l >= 4;
     let mut tries: Vec<u8> = KEYS.iter().copied().filter(|&l| l != w).collect();
-    tries.sort_by_key(|&l| (hand(l) != hand(w), l.abs_diff(w)));
-    tries.into_iter().find(|&l| st.free(l, ms, taken))
+    tries.sort_by_key(|&l| (st.anchors(l, ms, v), hand(l) != hand(w), l.abs_diff(w)));
+    // A key that would go on to an anchor only if nothing else is free; the
+    // wanted key before the others then.
+    let moved = tries.iter().copied().find(|&l| st.free(l, ms, taken));
+    match moved {
+        Some(l) if !st.anchors(l, ms, v) => Some(l),
+        _ if st.free(w, ms, taken) => Some(w),
+        other => other,
+    }
 }
 
 #[cfg(test)]
