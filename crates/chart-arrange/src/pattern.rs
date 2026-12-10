@@ -7,7 +7,8 @@
 //! hand, and on keyboard charts a one-hand trill gone on too long (the note
 //! to the other hand; on 4K a pair split between the hands to one hand) and,
 //! with three keys a hand (6K, 8K's inner six), a hand on all three at once
-//! (the key nearest the middle to the other hand). On 8K the outer lanes
+//! (the key nearest the middle to the other hand); a note moved off its lane
+//! does not go on to an anchor on a keyboard chart. On 8K the outer lanes
 //! take only triggers.
 //!
 //! The rates come from hand-made charts measured chunk by chunk
@@ -22,6 +23,13 @@ use crate::{
 const REPEAT_BARS: u32 = 16;
 /// How far back a chunk looks for a rhythm to take the shape of, bars.
 const SHAPE_BARS: u32 = 4;
+/// Keyboard charts: hits on a lane this close one after another (about an
+/// eighth) make an anchor; this many in a row are fine (DJMAX: five or
+/// more 6.1 a thousand notes on 6B), and a lane that would go on is that
+/// many lanes further away to `Lay::nearest`.
+const ANCHOR_GAP_MS: i64 = 230;
+const ANCHOR_FREE: u8 = 4;
+const ANCHOR_AWAY: u32 = 3;
 /// Two notes closer than this on one hand are a forced 따닥이.
 const DDADAK_MS: i64 = 90;
 /// 8K: the most triggers, as a share of the groups.
@@ -115,6 +123,9 @@ struct Lay {
     keys: bool,
     /// Each hand's trill so far (`crate::hand_trills`).
     trill: [(i64, u8, u8, u8); 2],
+    /// Keyboard charts: each lane's hits in a row, each `ANCHOR_GAP_MS` or
+    /// less after the last (an anchor when it goes on).
+    run: [u8; MAX_LANES],
 }
 
 /// `voc`: a chord figure under way: split stairs (where the pair is and
@@ -131,6 +142,17 @@ struct Fig {
 }
 
 impl Lay {
+    /// Records a hit on `lane` at `ms`.
+    fn hit(&mut self, lane: u8, ms: i64) {
+        let l = lane as usize;
+        self.run[l] = if ms - self.last[l] <= ANCHOR_GAP_MS {
+            self.run[l].saturating_add(1)
+        } else {
+            1
+        };
+        self.last[l] = ms;
+    }
+
     fn hand(&self, lane: u8) -> u8 {
         (lane as usize * 2 >= self.n) as u8
     }
@@ -148,12 +170,17 @@ impl Lay {
         let mut by: Vec<u8> = self.inner.iter().copied().filter(|&l| ok(l)).collect();
         by.sort_by_key(|&l| {
             let d = (l as i32 - want as i32).unsigned_abs();
+            // A keyboard chart: not a lane that would go on to an anchor if
+            // another will do.
+            let anchor = self.keys
+                && self.run[l as usize] >= ANCHOR_FREE
+                && ms - self.last[l as usize] <= ANCHOR_GAP_MS;
             (
                 d + if self.hand(l) == self.hand(want) {
                     0
                 } else {
                     1
-                },
+                } + if anchor { ANCHOR_AWAY } else { 0 },
                 l,
             )
         });
@@ -556,6 +583,7 @@ pub(crate) fn arrange(
         fig: None,
         keys: matches!(kind, Source::Keys { .. }),
         trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
+        run: [0; MAX_LANES],
     };
     let half = BAR_SLOTS / 2;
     let own: Vec<usize> = (0..groups.len())
@@ -759,7 +787,7 @@ pub(crate) fn arrange(
                     if n == 8 && (l == 0 || l == 7) {
                         hide.push(side_of(l));
                     } else {
-                        lay.last[l as usize] = g.ms;
+                        lay.hit(l, g.ms);
                         if note.hold_ms > 0 {
                             lay.held[l as usize] = g.ms + note.hold_ms as i64;
                         }
@@ -843,7 +871,7 @@ pub(crate) fn arrange(
             for j in s..t {
                 if let Some(l) = got[j] {
                     let note = &g.notes[items[j].i];
-                    lay.last[l as usize] = g.ms;
+                    lay.hit(l, g.ms);
                     if note.hold_ms > 0 {
                         lay.held[l as usize] = g.ms + note.hold_ms as i64;
                     }
@@ -1038,6 +1066,7 @@ mod tests {
             fig: None,
             keys: false,
             trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
+            run: [0; MAX_LANES],
         }
     }
 
