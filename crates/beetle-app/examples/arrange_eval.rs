@@ -1,10 +1,12 @@
-//! Checks 8-lane arrangements of keyboard charts for the defects a player
+//! Checks 4-, 6- and 8-lane arrangements of keyboard and GFDM charts for the defects a player
 //! feels at once (`docs/plans/2026-12-10-arrange-eval-criteria.md`, part 1):
 //! one-hand trills, trigger trills, another sound hit again on a lane, anchors,
 //! chords one hand cannot hold, a crowded opening, notes with no sound. (A
 //! quick pair on one hand while the other rests is not one: DJMAX's 8B
-//! charts have 65 in 1000 notes, and the arrangements players disliked fewer.) Each chart is arranged as the app arranges it (`arrange_chart`,
-//! with its key sounds decoded and measured), once for each preset.
+//! //! charts have 65 in 1000 notes, and the arrangements players disliked
+//! fewer.) Each chart is arranged as the app arranges it (`arrange_chart`, or
+//! the disc plugin for GFDM, with its key sounds decoded and measured), once
+//! for each preset.
 //!
 //! `cargo run --release -p beetle-app --example arrange_eval -- <chart>...`
 //!
@@ -14,6 +16,10 @@
 //!   random.
 //! - `PRESETS=chart` checks an 8K chart as it is (a hand-made one: the
 //!   DJMAX 8B charts `scratch/eval/ez_to_bms.py` writes, with no sounds).
+//! - `LANES=4` or `6` checks those arrangements (default 8). Triggers, and
+//!   one hand on all its lanes, are only where a hand has three lanes or more.
+//! - `GFDM=<disc image>` checks GFDM charts arranged by the disc plugin
+//!   (`gfdm`).
 //! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only.
 
 #[allow(dead_code)]
@@ -39,10 +45,8 @@ const ANCHOR_MAX: usize = 4;
 /// (`intent.rs`'s `TONE`).
 const TONE: f32 = 0.5;
 /// The share of the song that is its opening, and how much busier than
-/// the rest it may be (notes, triggers a beat; about DJMAX's 90th
-/// percentile).
+/// the rest it may be in triggers a beat (about DJMAX's 90th percentile).
 const EARLY: f64 = 0.25;
-const OPEN_NOTES: f64 = 1.15;
 const OPEN_TRIGGERS: f64 = 2.0;
 
 /// A placed note: beat, bar, lane (0 the left trigger, 1 to 6 the keys, 7
@@ -55,17 +59,34 @@ struct P {
     wav: u16,
 }
 
+/// The lane count checked (`LANES`, 4, 6 or 8).
+fn lane_count() -> u8 {
+    static LANES: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *LANES.get_or_init(|| {
+        std::env::var("LANES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n| [4, 6, 8].contains(n))
+            .unwrap_or(8)
+    })
+}
+
+fn mode() -> PlayMode {
+    arrange_chart::arranged_mode(lane_count())
+}
+
+/// The left hand (0) has the lanes' left half, the trigger with it on 8.
 fn hand(lane: u8) -> usize {
-    (lane >= 4) as usize
+    (lane >= lane_count() / 2) as usize
 }
 
 fn is_trigger(lane: u8) -> bool {
-    lane == 0 || lane == 7
+    lane_count() == 8 && (lane == 0 || lane == 7)
 }
 
-/// The chart's playable notes on the 8 lanes, by beat then lane.
+/// The chart's playable notes on the lanes, by beat then lane.
 fn placed(chart: &BmsChart, timing: &TimingModel) -> Vec<P> {
-    let lanes = PlayMode::Keys8.restricted_lanes().unwrap_or(&[]);
+    let lanes = mode().restricted_lanes().unwrap_or(&[]);
     let mut out: Vec<P> = chart
         .notes
         .iter()
@@ -121,7 +142,7 @@ const NAMES: [&str; 9] = [
     "roll-notes",
     "jack-other",
     "anchor",
-    "4-lane-hand",
+    "full-hand",
     "silent",
     "crowded-open",
 ];
@@ -223,7 +244,7 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
     }
     // Each lane: another sound an eighth or sooner after with nothing of
     // the hand between (a jack, not a trill), and anchors.
-    for lane in 0..8u8 {
+    for lane in 0..lane_count() {
         let seq: Vec<&P> = ps.iter().filter(|p| p.lane == lane).collect();
         for w in seq.windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -251,11 +272,12 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
             s = e;
         }
     }
-    // One hand on all four of its lanes at once.
+    // One hand on all its lanes at once, where it has three or more.
+    let per_hand = lane_count() as usize / 2;
     for t in &ts {
         for h in 0..2 {
-            if t.iter().filter(|p| hand(p.lane) == h).count() >= 4 {
-                f.add("4-lane-hand", t[0].bar);
+            if per_hand >= 3 && t.iter().filter(|p| hand(p.lane) == h).count() >= per_hand {
+                f.add("full-hand", t[0].bar);
             }
         }
     }
@@ -286,7 +308,9 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
         }
     };
     f.early = [ratio(et, lt), ratio(en, ln)];
-    if f.early[1] > OPEN_NOTES || f.early[0] > OPEN_TRIGGERS && et >= 0.25 {
+    // Only the triggers count: an arrangement keeps the notes, so how busy
+    // the opening is in notes is the song's, not the arranger's.
+    if f.early[0] > OPEN_TRIGGERS && et >= 0.25 {
         f.add("crowded-open", ps[0].bar);
     }
     f
@@ -307,7 +331,7 @@ fn broken(ps: &[P], how: &str) -> Vec<P> {
     match how {
         "rand" => {
             for t in times(ps) {
-                let mut lanes: Vec<u8> = (0..8).collect();
+                let mut lanes: Vec<u8> = (0..lane_count()).collect();
                 for i in (1..lanes.len()).rev() {
                     lanes.swap(i, next() as usize % (i + 1));
                 }
@@ -321,7 +345,7 @@ fn broken(ps: &[P], how: &str) -> Vec<P> {
             for p in ps {
                 let m = *flip.entry(p.bar).or_insert_with(|| next() % 2 == 0);
                 out.push(P {
-                    lane: if m { 7 - p.lane } else { p.lane },
+                    lane: if m { lane_count() - 1 - p.lane } else { p.lane },
                     ..*p
                 });
             }
@@ -334,59 +358,39 @@ fn broken(ps: &[P], how: &str) -> Vec<P> {
 fn arrangement(name: &str) -> Option<Arrange> {
     if name == "auto" {
         return Some(Arrange {
-            lanes: 8,
+            lanes: lane_count(),
             auto: true,
             ..Default::default()
         });
     }
-    Preset::parse(name).map(|p| p.arrange(8))
+    Preset::parse(name).map(|p| p.arrange(lane_count()))
 }
 
-fn main() {
-    let charts: Vec<String> = std::env::args().skip(1).collect();
-    if charts.is_empty() {
-        eprintln!("usage: arrange_eval <chart>...");
-        std::process::exit(2);
-    }
-    let presets: Vec<String> = std::env::var("PRESETS")
-        .unwrap_or_else(|_| "auto,flow,cp,pat,nn,orig,int".into())
-        .split(',')
-        .map(str::to_owned)
-        .collect();
-    let bars = std::env::var("BARS").is_ok();
-    let quiet = std::env::var("QUIET").is_ok();
-    // Sums over the charts, by preset, and each chart's rates.
-    let mut total: BTreeMap<String, (usize, [usize; 9], Vec<[f64; 9]>)> = BTreeMap::new();
+/// The sums over the charts, by preset, and how to print.
+struct Report {
+    presets: Vec<String>,
+    bars: bool,
+    quiet: bool,
+    headed: bool,
+    charts: usize,
+    total: BTreeMap<String, (usize, [usize; 9], Vec<[f64; 9]>)>,
+}
 
-    for path in &charts {
-        let path = Path::new(path);
-        let Ok(bytes) = std::fs::read(path) else {
-            eprintln!("{}: unreadable", path.display());
-            continue;
-        };
-        let text = beetle_core::decode_bms_text(&bytes);
-        let Ok(chart) = beetle_core::parse_bms_with_seed(&text, 0) else {
-            eprintln!("{}: not a chart", path.display());
-            continue;
-        };
-        let timing = TimingModel::from_chart(&chart);
-        let is_pms = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("pms"));
-        let mode = chart.detect_play_mode_with_hint(is_pms);
-        let dir = path.parent().unwrap_or(Path::new("."));
-        let (bank, _) = SampleBank::load_chart_soundbank(&chart, dir);
-        let sounds = arrange_chart::measure_sounds(&chart, &bank);
-        let name = path
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        if !quiet {
-            println!(
-                "== {} ({}, {} notes)",
-                name, chart.header.title, chart.total_notes_count
-            );
+impl Report {
+    /// Checks one chart in each preset `lay` lays it by (`None`: not
+    /// arranged). `rand` and `mirror` break `flow`.
+    fn chart(
+        &mut self,
+        title: &str,
+        sounds: &chart_arrange::Sounds,
+        lay: &dyn Fn(&str) -> Option<Vec<P>>,
+    ) {
+        self.charts += 1;
+        if !self.quiet {
+            println!("== {title}");
         }
-        if !quiet || std::ptr::eq(path, Path::new(&charts[0])) {
+        if !self.quiet || !self.headed {
+            self.headed = true;
             println!(
                 "{:<8} {:>5} {:>5}  {}  open t n",
                 "preset",
@@ -395,37 +399,22 @@ fn main() {
                 NAMES.map(|n| format!("{n:>6.6}")).join(" ")
             );
         }
-        let lay = |a: &Arrange| {
-            arrange_chart::arrange_chart(
-                &chart,
-                &timing,
-                mode,
-                chart.header.difficulty,
-                a,
-                Some(&sounds),
-            )
-            .map(|c| placed(&c, &timing))
-        };
-        let flow = presets
-            .iter()
-            .any(|p| p == "rand" || p == "mirror")
-            .then(|| arrangement("flow").and_then(|a| lay(&a)))
-            .flatten();
-        for preset in &presets {
+        let broken_ones = self.presets.iter().any(|p| p == "rand" || p == "mirror");
+        let flow = if broken_ones { lay("flow") } else { None };
+        for preset in self.presets.clone() {
             let ps = match preset.as_str() {
-                "chart" => (mode == PlayMode::Keys8).then(|| placed(&chart, &timing)),
-                "rand" | "mirror" => flow.as_ref().map(|ps| broken(ps, preset)),
-                _ => arrangement(preset).and_then(|a| lay(&a)),
+                "rand" | "mirror" => flow.as_ref().map(|ps| broken(ps, &preset)),
+                _ => lay(&preset),
             };
             let Some(ps) = ps else {
-                if !quiet {
+                if !self.quiet {
                     println!("{preset:<8} (not arranged)");
                 }
                 continue;
             };
-            let f = check(&ps, &sounds);
+            let f = check(&ps, sounds);
             let counts = NAMES.map(|n| f.defects.get(n).map_or(0, Vec::len));
-            if !quiet {
+            if !self.quiet {
                 println!(
                     "{:<8} {:>5} {:>4}%  {}  {:.2} {:.2}",
                     preset,
@@ -435,16 +424,16 @@ fn main() {
                     f.early[0],
                     f.early[1],
                 );
-            }
-            if bars && !quiet {
-                for (n, bs) in &f.defects {
-                    let mut bs = bs.clone();
-                    bs.dedup();
-                    let list: Vec<String> = bs.iter().take(24).map(u32::to_string).collect();
-                    println!("    {n}: {}", list.join(" "));
+                if self.bars {
+                    for (n, bs) in &f.defects {
+                        let mut bs = bs.clone();
+                        bs.dedup();
+                        let list: Vec<String> = bs.iter().take(24).map(u32::to_string).collect();
+                        println!("    {n}: {}", list.join(" "));
+                    }
                 }
             }
-            let t = total.entry(preset.clone()).or_default();
+            let t = self.total.entry(preset.clone()).or_default();
             t.0 += f.notes;
             for (sum, c) in t.1.iter_mut().zip(counts) {
                 *sum += c;
@@ -452,42 +441,207 @@ fn main() {
             t.2.push(counts.map(|c| c as f64 * 1000.0 / f.notes.max(1) as f64));
         }
     }
-    // Per 1000 notes over all the charts, then the median and the 90th
-    // percentile of the charts' own rates.
-    println!(
-        "== {} charts, per 1000 notes: all, chart p50, chart p90",
-        charts.len()
-    );
-    for preset in &presets {
-        let Some((notes, counts, rates)) = total.get(preset) else {
-            continue;
-        };
-        let all = counts.map(|c| c as f64 * 1000.0 / (*notes).max(1) as f64);
-        let pct = |q: f64| {
-            std::array::from_fn::<f64, 9, _>(|k| {
-                let mut v: Vec<f64> = rates.iter().map(|r| r[k]).collect();
-                v.sort_by(f64::total_cmp);
-                v[((v.len() - 1) as f64 * q).round() as usize]
-            })
-        };
-        for (label, row) in [("", all), ("p50", pct(0.5)), ("p90", pct(0.9))] {
-            if !label.is_empty() && rates.len() < 2 {
+
+    /// Per 1000 notes over all the charts, then the median and the 90th
+    /// percentile of the charts' own rates.
+    fn sums(&self) {
+        println!(
+            "== {} charts, {} lanes, per 1000 notes: all, chart p50, chart p90",
+            self.charts,
+            lane_count()
+        );
+        for preset in &self.presets {
+            let Some((notes, counts, rates)) = self.total.get(preset) else {
                 continue;
+            };
+            let all = counts.map(|c| c as f64 * 1000.0 / (*notes).max(1) as f64);
+            let pct = |q: f64| {
+                std::array::from_fn::<f64, 9, _>(|k| {
+                    let mut v: Vec<f64> = rates.iter().map(|r| r[k]).collect();
+                    v.sort_by(f64::total_cmp);
+                    v[((v.len() - 1) as f64 * q).round() as usize]
+                })
+            };
+            for (label, row) in [("", all), ("p50", pct(0.5)), ("p90", pct(0.9))] {
+                if !label.is_empty() && rates.len() < 2 {
+                    continue;
+                }
+                println!(
+                    "{:<8} {:>6}        {}",
+                    if label.is_empty() {
+                        preset.as_str()
+                    } else {
+                        label
+                    },
+                    if label.is_empty() {
+                        notes.to_string()
+                    } else {
+                        String::new()
+                    },
+                    row.map(|x| format!("{x:>6.1}")).join(" ")
+                );
             }
-            println!(
-                "{:<8} {:>6}        {}",
-                if label.is_empty() {
-                    preset.as_str()
-                } else {
-                    label
-                },
-                if label.is_empty() {
-                    notes.to_string()
-                } else {
-                    String::new()
-                },
-                row.map(|x| format!("{x:>6.1}")).join(" ")
-            );
         }
     }
+}
+
+/// A BMS chart file, arranged as the app arranges it.
+fn bms_file(report: &mut Report, path: &Path) {
+    let Ok(bytes) = std::fs::read(path) else {
+        eprintln!("{}: unreadable", path.display());
+        return;
+    };
+    let text = beetle_core::decode_bms_text(&bytes);
+    let Ok(chart) = beetle_core::parse_bms_with_seed(&text, 0) else {
+        eprintln!("{}: not a chart", path.display());
+        return;
+    };
+    let timing = TimingModel::from_chart(&chart);
+    let is_pms = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pms"));
+    let mode = chart.detect_play_mode_with_hint(is_pms);
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let (bank, _) = SampleBank::load_chart_soundbank(&chart, dir);
+    let sounds = arrange_chart::measure_sounds(&chart, &bank);
+    let name = path
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let lay = |preset: &str| {
+        if preset == "chart" {
+            return (mode == self::mode()).then(|| placed(&chart, &timing));
+        }
+        let a = arrangement(preset)?;
+        arrange_chart::arrange_chart(
+            &chart,
+            &timing,
+            mode,
+            chart.header.difficulty,
+            &a,
+            Some(&sounds),
+        )
+        .map(|c| placed(&c, &timing))
+    };
+    let title = format!(
+        "{} ({}, {} notes)",
+        name, chart.header.title, chart.total_notes_count
+    );
+    report.chart(&title, &sounds, &lay);
+}
+
+/// The GFDM charts of the disc image `iso`, arranged by the disc plugin
+/// (`beetle_disc.dll`, as the app finds it), with their sounds from it.
+/// `GFDM_PARTS` (`dm,gf,bass`, default all) and `GFDM_EVERY` (every n-th
+/// song, default 10) pick the charts.
+fn gfdm(report: &mut Report, iso: &str) {
+    use source_api::plugin::Plugin;
+    use source_api::SourceReader;
+    let dir = std::env::var_os("BEETLE_PLUGIN_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            Some(exe.parent()?.parent()?.to_path_buf())
+        })
+        .unwrap_or_default();
+    let plugin: &'static Plugin = match Plugin::load(&dir.join("beetle_disc.dll")) {
+        Ok(p) => Box::leak(Box::new(p)),
+        Err(e) => {
+            eprintln!("{}: no disc plugin ({e:?})", dir.display());
+            return;
+        }
+    };
+    if SourceReader::arrange_stamp(&plugin) != Some(chart_arrange::SOURCE_STAMP) {
+        eprintln!("the disc plugin was built with other arranging code: rebuild it first");
+        return;
+    }
+    let reader: &dyn SourceReader = &plugin;
+    let Ok(mut source) = reader.open(iso) else {
+        eprintln!("{iso}: the plugin cannot open it");
+        return;
+    };
+    let parts: Vec<String> = std::env::var("GFDM_PARTS")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let every: u32 = std::env::var("GFDM_EVERY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10)
+        .max(1);
+    let mut songs: Vec<u32> = Vec::new();
+    for listed in source.charts() {
+        if !songs.contains(&listed.song_id) {
+            songs.push(listed.song_id);
+        }
+        let nth = songs.iter().position(|&s| s == listed.song_id).unwrap_or(0) as u32;
+        let part_ok = parts.is_empty() || parts.iter().any(|p| listed.key.contains(p.as_str()));
+        if nth % every != 0 || !part_ok {
+            continue;
+        }
+        let key = listed.key.clone();
+        let open = |preset: &str| -> Option<(BmsChart, Box<dyn source_api::SourceChart>)> {
+            let a = arrangement(preset)?;
+            let arranged = reader.arranged_key(&key, &a.key())?;
+            let mut chart = reader.open_chart(iso, &arranged).ok()?;
+            let text = chart.bms().ok()?;
+            Some((beetle_core::parse_bms_with_seed(&text, 0).ok()?, chart))
+        };
+        // The sounds, from one arrangement: every one plays the same ones.
+        let mut sounds = chart_arrange::Sounds::new();
+        if let Some((chart, mut src)) = open("flow") {
+            let names: Vec<(u16, String)> = chart
+                .header
+                .wav_table
+                .iter()
+                .map(|(id, name)| (id.0, name.clone()))
+                .collect();
+            let wanted: Vec<(u16, &str)> = names.iter().map(|(i, n)| (*i, n.as_str())).collect();
+            for (id, pcm) in src.sounds(&wanted, &mut |_| {}) {
+                let left = &pcm.channels[0];
+                let right = pcm.channels.get(1).unwrap_or(left);
+                let stereo: Vec<f32> = left
+                    .iter()
+                    .zip(right)
+                    .flat_map(|(&l, &r)| [l as f32 / 32768.0, r as f32 / 32768.0])
+                    .collect();
+                sounds.insert(id, chart_arrange::sound::measure(&stereo, pcm.rate));
+            }
+        }
+        let lay = |preset: &str| {
+            let (chart, _) = open(preset)?;
+            let timing = TimingModel::from_chart(&chart);
+            Some(placed(&chart, &timing))
+        };
+        report.chart(&format!("{key} ({})", listed.song_id), &sounds, &lay);
+    }
+}
+
+fn main() {
+    let charts: Vec<String> = std::env::args().skip(1).collect();
+    let iso = std::env::var("GFDM").ok();
+    if charts.is_empty() && iso.is_none() {
+        eprintln!("usage: arrange_eval <chart>...   (or GFDM=<disc image>)");
+        std::process::exit(2);
+    }
+    let mut report = Report {
+        presets: std::env::var("PRESETS")
+            .unwrap_or_else(|_| "auto,flow,cp,pat,nn,orig,int".into())
+            .split(',')
+            .map(str::to_owned)
+            .collect(),
+        bars: std::env::var("BARS").is_ok(),
+        quiet: std::env::var("QUIET").is_ok(),
+        headed: false,
+        charts: 0,
+        total: BTreeMap::new(),
+    };
+    for path in &charts {
+        bms_file(&mut report, Path::new(path));
+    }
+    if let Some(iso) = iso {
+        gfdm(&mut report, &iso);
+    }
+    report.sums();
 }
