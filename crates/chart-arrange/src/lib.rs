@@ -53,6 +53,7 @@
 //! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
 //! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `added_notes`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger and, by run, nothing, a chord of one note a hand (25, 16, 34...) or a one-note stair on the main lanes under it |
 //! | `orig` | the original's lanes carried over (`orig`): a 7 key chart onto 6 or 8 lanes, a 5 key chart onto 6, each key keeping its place among the others, under one map for the chart (neighbour keys share a lane); a clash moves to the nearest free lane. On 8 lanes the triggers are a layer: the scratch, a chord's outermost key, both on a big chord on a strong beat. Other charts and 4 lanes are laid as `cp`. The others but `j<ms>` and `s<seed>` mean nothing with it |
+//! | `int` | the intent arrangement (B58, `intent`), 8K keyboard charts: the keys call, the triggers answer. Sounds with a clear pitch go on the keys, higher further right against the bar's middle pitch, a melody running one way as stairs; sounds without one, and a few low stabs between a melody's notes, answer on the triggers, a bar's first half left and second half right; a roll trills between the triggers, the scratch is a trigger; a sound that keeps the beat plays by itself (on the keys only where nothing else calls); early in the song and over keys moving in sixteenths, rolls trill on the eighths. Other lane counts and GFDM parts are laid as `auto`. The others but `j<ms>` mean nothing with it |
 //! | `cp` | lanes copied from hand-made charts a bar, half, quarter or eighth at a time (`copy`, after TCP): the piece with the same places and note counts, going on from the last copy where it can; needs a library (`copy::install`), else laid as `pat`. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
@@ -81,6 +82,7 @@ pub const SOURCE_STAMP: u64 = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 
 pub mod copy;
 mod double;
+mod intent;
 mod nn;
 mod orig;
 mod pattern;
@@ -144,6 +146,9 @@ pub struct Arrange {
     /// The original's lanes carried over (`orig`, `orig`): 7 keys to 6 or
     /// 8 lanes, 5 keys to 6; other charts are copied (`copy`).
     pub orig: bool,
+    /// The keys call, the triggers answer (`int`, B58, `intent`): 8K
+    /// keyboard charts; others are laid as `auto`.
+    pub intent: bool,
     /// With `hand`: how many quick groups may stay on one hand at no cost
     /// (2..=`MAX_RUN`); 0 the plain `hand` (one).
     pub run: u8,
@@ -181,6 +186,14 @@ impl Arrange {
             return Arrange {
                 lanes: self.lanes,
                 auto: true,
+                ..Default::default()
+            };
+        }
+        if self.intent {
+            return Arrange {
+                lanes: self.lanes,
+                intent: true,
+                jack_ms: self.jack_ms,
                 ..Default::default()
             };
         }
@@ -275,6 +288,7 @@ impl Arrange {
             return out + "+auto";
         }
         for (on, name) in [
+            (self.intent, "int"),
             (self.orig, "orig"),
             (self.copy, "cp"),
             (self.pat, "pat"),
@@ -362,6 +376,7 @@ impl Arrange {
                 "pat" => a.pat = true,
                 "cp" => a.copy = true,
                 "orig" => a.orig = true,
+                "int" => a.intent = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
@@ -440,10 +455,13 @@ pub enum Preset {
     Copy,
     /// The original's lanes carried over (`orig`).
     Original,
+    /// The keys call, the triggers answer (`int`, B58).
+    Intent,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 10] = [
+    pub const ALL: [Preset; 11] = [
+        Preset::Intent,
         Preset::Original,
         Preset::Copy,
         Preset::Pattern,
@@ -469,6 +487,7 @@ impl Preset {
             Preset::Pattern => "pat",
             Preset::Copy => "cp",
             Preset::Original => "orig",
+            Preset::Intent => "int",
         }
     }
 
@@ -537,6 +556,11 @@ impl Preset {
             Preset::Original => Arrange {
                 lanes,
                 orig: true,
+                ..Default::default()
+            },
+            Preset::Intent => Arrange {
+                lanes,
+                intent: true,
                 ..Default::default()
             },
             Preset::Pattern => Arrange {
@@ -1747,6 +1771,16 @@ fn arrange_base(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = *a;
+    if a.intent {
+        let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
+        if let Some(lanes) = intent::arrange(a.lanes, kind, jack, groups, sounds) {
+            return lanes;
+        }
+        // Not laid by intent: as `auto` would.
+        let auto = auto(a.lanes, kind, groups).for_part(kind);
+        let lanes = arrange_base(&auto, kind, jack_ms, groups, sounds);
+        return lanes;
+    }
     if a.orig || a.copy {
         copy::load_default();
     }
@@ -2363,6 +2397,7 @@ mod tests {
             dbl: true,
             copy: false,
             orig: false,
+            intent: false,
             run: 3,
             jack_ms: Some(150),
             thin_ms: Some(90),
@@ -2375,6 +2410,16 @@ mod tests {
             "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+voc+dbl+j150+d90+run3+mix4+r9+s12345"
         );
         assert_eq!(Arrange::parse(&all.key()), Some(all));
+    }
+
+    #[test]
+    fn the_intent_key_keeps_only_the_jack_time() {
+        let a = Arrange::parse("8k+int+split+j150+s9").unwrap();
+        let r = a.for_part(Source::Keys { lanes: 8 });
+        assert_eq!(r.key(), "8k+int+j150");
+        assert_eq!(Arrange::parse(&r.key()), Some(r));
+        assert_eq!(Preset::parse("int"), Some(Preset::Intent));
+        assert_eq!(Preset::Intent.arrange(8).key(), "8k+int");
     }
 
     #[test]

@@ -1354,6 +1354,10 @@ table! {
         ko "원본",
         en "Original",
         ja "原譜";
+    pub VALUE_ARRANGE_INT =
+        ko "의도",
+        en "Intent",
+        ja "意図";
     pub VALUE_ARRANGE_CUSTOM =
         ko "직접 설정",
         en "Custom",
@@ -1775,6 +1779,10 @@ table! {
         ko "패턴: 반 마디씩 짜요. 앞에 나온 소리는 같은 레인으로 반복하고, 새 구간은 계단, 트릴, 겹계단, 동치트릴 같은 모양으로 놓은 뒤 한 레인 연타와 억지 따닥이를 고쳐요. 8K는 바깥 레인에 트리거 층(트릴, 양쪽 동시)을 깔고, 센 박에 소리 없는 노트를 더해 동시치기를 늘려요. 시드를 바꾸면 다른 채보가 나와요.",
         en "Patterns: laid out half a bar at a time. Sounds that came before come back on the same lanes; new parts take shapes such as stairs, trills, split stairs and jumptrills, then quick repeats on one lane and forced double hits are fixed. On 8K the outer lanes carry a trigger layer (trills, both at once), and strong beats get soundless notes for more chords. Another seed gives another chart.",
         ja "パターン: 半小節ずつ組みます。前に出た音は同じレーンで繰り返し、新しい部分は階段、トリル、ずれ階段、同時トリルなどの形で置いてから、同じレーンの連打と無理な二連打を直します。8Kでは外側のレーンにトリガーの層(トリル、両側同時)を敷き、強い拍に音のないノーツを足して同時押しを増やします。シードを変えると別の譜面になります。";
+    pub HELP_ARRANGE_PRESET_INT =
+        ko "의도: 8K에서 건반이 부르고 트리거가 대답해요. 음이 분명한 소리는 건반에 높을수록 오른쪽으로 놓고, 한쪽으로 달리는 선율은 계단으로 쳐요. 음이 없는 소리와 선율 사이의 낮은 찍기는 트리거로 대답해요(마디 앞 반은 왼쪽, 뒤 반은 오른쪽). 구르는 드럼은 트리거 트릴, 박마다 깔리는 소리는 자동으로 둬요. 곡 앞부분에서는 대답이 가벼워요. 다른 키 수와 GFDM은 자동으로 짜요.",
+        en "Intent: on 8K the keys call and the triggers answer. Sounds with a clear pitch go on the keys, higher further right, and a melody running one way plays as stairs. Sounds with no pitch, and low stabs between a melody's notes, answer on the triggers (a bar's first half left, its second half right). A rolling drum trills between the triggers, and a sound that keeps the beat plays by itself. Early in the song the answers are lighter. Other key counts and GFDM are laid out as Auto.",
+        ja "意図: 8Kで鍵盤が呼び、トリガーが答えます。音の高さがはっきりした音は鍵盤に高いほど右へ置き、一方へ走る旋律は階段で弾きます。高さのない音と旋律の間の低い音はトリガーで答えます(小節の前半は左、後半は右)。転がるドラムはトリガーのトリル、拍ごとに鳴る音は自動にします。曲の前半では答えが軽くなります。ほかのキー数とGFDMは自動で組みます。";
     pub HELP_ARRANGE_PRESET_CUSTOM =
         ko "직접 설정: 고급 옵션에서 고른 규칙을 그대로 써요.",
         en "Custom: uses the rules chosen in the advanced options as they are.",

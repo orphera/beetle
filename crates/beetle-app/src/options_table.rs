@@ -348,6 +348,7 @@ pub fn help(gfdm: &crate::arrange::ArrangeSetting, desc: &OptionDesc) -> &'stati
         PresetChoice::Named(Preset::Pattern) => strings::HELP_ARRANGE_PRESET_PAT(),
         PresetChoice::Named(Preset::Copy) => strings::HELP_ARRANGE_PRESET_CP(),
         PresetChoice::Named(Preset::Original) => strings::HELP_ARRANGE_PRESET_ORIG(),
+        PresetChoice::Named(Preset::Intent) => strings::HELP_ARRANGE_PRESET_INT(),
         PresetChoice::Custom => strings::HELP_ARRANGE_PRESET_CUSTOM(),
     }
 }
@@ -842,6 +843,7 @@ pub fn value(state: &AppState, id: OptionId) -> String {
                 PresetChoice::Named(Preset::Pattern) => strings::VALUE_ARRANGE_PAT(),
                 PresetChoice::Named(Preset::Copy) => strings::VALUE_ARRANGE_CP(),
                 PresetChoice::Named(Preset::Original) => strings::VALUE_ARRANGE_ORIG(),
+                PresetChoice::Named(Preset::Intent) => strings::VALUE_ARRANGE_INT(),
                 PresetChoice::Custom => strings::VALUE_ARRANGE_CUSTOM(),
             }
             .to_string()

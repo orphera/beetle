@@ -1,18 +1,25 @@
-//! What a key sound is like, for the neural arrangement (B41): how loud it
-//! hits, how bright it is, how much of it is low, how long it rings. The app
+//! What a key sound is like: how loud it hits, how bright it is, how much of
+//! it is low, how long it rings (for the neural arrangement, B41), and which
+//! note it plays and how clearly (for the intent arrangement, B58: a sound
+//! with a clear pitch is in the scale, one without is a drum). The app
 //! measures each key sound once from its decoded samples; the training
 //! script measures the training charts' sounds with this same function
-//! (scratch/nn/keyfeat).
+//! (scratch/nn/keyfeat, which reads the first four).
 
 /// Measures of one sound: see `measure`.
-pub type Sound = [f32; 4];
+pub type Sound = [f32; 6];
+/// `Sound` index of the pitch, a MIDI note number (0 when it has none).
+pub const PITCH: usize = 4;
+/// `Sound` index of how clearly the sound has its pitch, 0..1.
+pub const CLARITY: usize = 5;
 
 /// `stereo`: interleaved left/right samples at `rate` Hz. Gives
 /// - the loudest 10 ms (RMS) in the first half second, dB (-100..0);
 /// - zero crossings a second where it is loud (above a tenth of that peak,
 ///   first 200 ms), log2: higher is brighter or higher pitched;
 /// - the share of the energy below about 200 Hz (first 200 ms), 0..1;
-/// - how long until it falls 40 dB under its peak, log2 of seconds.
+/// - how long until it falls 40 dB under its peak, log2 of seconds;
+/// - its pitch and how clearly it has one (`tone`).
 pub fn measure(stereo: &[f32], rate: u32) -> Sound {
     let rate = rate.max(1) as f64;
     let mono: Vec<f64> = stereo
@@ -57,12 +64,111 @@ pub fn measure(stereo: &[f32], rate: u32) -> Sound {
         all += v * v;
     }
     let low_share = if all > 0.0 { (low / all).min(1.0) } else { 0.0 };
+    let (pitch, clarity) = tone(&mono, rate);
     [
         loud.clamp(-100.0, 0.0) as f32,
         (zcr + 1.0).log2() as f32,
         low_share as f32,
         secs.max(0.001).log2() as f32,
+        pitch as f32,
+        clarity as f32,
     ]
+}
+
+/// Lowest and highest pitch `tone` looks for, Hz.
+const TONE_LOW_HZ: f64 = 55.0;
+const TONE_HIGH_HZ: f64 = 1600.0;
+/// Where `tone` listens: windows this long starting this far in (past the
+/// attack, and later, where a sung vowel or a held note settles); the
+/// clearest wins.
+const TONE_FROM_S: [f64; 3] = [0.03, 0.1, 0.17];
+const TONE_LEN_S: f64 = 0.064;
+/// A later window counts only while the sound is still this loud against
+/// the first (energy).
+const TONE_TAIL: f64 = 0.01;
+/// The rate `tone` works at, about (the samples are averaged down to it).
+const TONE_RATE: f64 = 16000.0;
+/// YIN's threshold: the first lag whose normalized difference falls under it.
+const YIN_THRESHOLD: f64 = 0.15;
+
+/// The pitch of `mono` (at `rate` Hz) as a MIDI note number, and how
+/// clearly it has one (0..1, one minus YIN's normalized difference at the
+/// period; de Cheveigne and Kawahara 2002), in the clearest of its windows.
+/// (0, 0) when it is too short or silent.
+pub fn tone(mono: &[f64], rate: f64) -> (f64, f64) {
+    let down = (rate / TONE_RATE).floor().max(1.0) as usize;
+    let r = rate / down as f64;
+    let x: Vec<f64> = mono
+        .chunks(down)
+        .map(|c| c.iter().sum::<f64>() / c.len() as f64)
+        .collect();
+    let mut best = (0.0, 0.0);
+    let mut first_energy = None;
+    for from in TONE_FROM_S {
+        let start = (from * r) as usize;
+        let Some((midi, clarity, energy)) = yin(x.get(start..).unwrap_or(&[]), r) else {
+            break;
+        };
+        let first = *first_energy.get_or_insert(energy);
+        if energy < first * TONE_TAIL {
+            break;
+        }
+        if clarity > best.1 {
+            best = (midi, clarity);
+        }
+    }
+    best
+}
+
+/// YIN over one window at the start of `x` (at `r` Hz): the pitch, how
+/// clear it is, and the window's energy; `None` when `x` is too short or
+/// silent.
+fn yin(x: &[f64], r: f64) -> Option<(f64, f64, f64)> {
+    let w = (TONE_LEN_S * r) as usize;
+    let (min_lag, max_lag) = ((r / TONE_HIGH_HZ) as usize, (r / TONE_LOW_HZ) as usize);
+    if min_lag < 2 || x.len() < w + max_lag + 2 {
+        return None;
+    }
+    let energy: f64 = x[..w].iter().map(|v| v * v).sum::<f64>() / w as f64;
+    if energy < 1e-8 {
+        return None;
+    }
+    // Cumulative mean normalized difference for lags 1..=max_lag + 1.
+    let mut cmnd = vec![1.0; max_lag + 2];
+    let mut sum = 0.0;
+    for t in 1..=max_lag + 1 {
+        let d: f64 = (0..w).map(|j| (x[j] - x[j + t]).powi(2)).sum();
+        sum += d;
+        cmnd[t] = if sum > 0.0 { d * t as f64 / sum } else { 1.0 };
+    }
+    let mut found = None;
+    let mut t = min_lag;
+    while t <= max_lag {
+        if cmnd[t] < YIN_THRESHOLD {
+            while t < max_lag && cmnd[t + 1] < cmnd[t] {
+                t += 1;
+            }
+            found = Some(t);
+            break;
+        }
+        t += 1;
+    }
+    let t = found.unwrap_or_else(|| {
+        (min_lag..=max_lag)
+            .min_by(|&a, &b| cmnd[a].total_cmp(&cmnd[b]))
+            .unwrap_or(min_lag)
+    });
+    // A parabola through the dip and its neighbours.
+    let (a, b, c) = (cmnd[t - 1], cmnd[t], cmnd[t + 1]);
+    let den = a - 2.0 * b + c;
+    let shift = if den.abs() > 1e-12 {
+        (0.5 * (a - c) / den).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let hz = r / (t as f64 + shift);
+    let midi = 69.0 + 12.0 * (hz / 440.0).log2();
+    Some((midi, (1.0 - b).clamp(0.0, 1.0), energy))
 }
 
 #[cfg(test)]
@@ -90,5 +196,26 @@ mod tests {
         assert!(low[2] > 0.5 && high[2] < 0.1, "low share");
         assert!(low[3] > high[3], "length");
         assert_eq!(measure(&[], 44100)[0], -100.0);
+    }
+
+    #[test]
+    fn a_tone_has_its_pitch_and_a_noise_has_none() {
+        use super::{CLARITY, PITCH};
+        for (hz, midi) in [(110.0, 45.0), (440.0, 69.0), (987.77, 83.0)] {
+            let m = measure(&tone(hz, 0.5, 0.5), 44100);
+            assert!((m[PITCH] - midi).abs() < 0.3, "{hz} Hz: {m:?}");
+            assert!(m[CLARITY] > 0.9, "{hz} Hz: {m:?}");
+        }
+        let mut rng = crate::SplitMix64::new(7);
+        let noise: Vec<f32> = (0..22050)
+            .flat_map(|_| {
+                let v = (rng.next_unit() * 2.0 - 1.0) as f32 * 0.5;
+                [v, v]
+            })
+            .collect();
+        let m = measure(&noise, 44100);
+        assert!(m[CLARITY] < 0.5, "noise: {m:?}");
+        // Too short to listen to.
+        assert_eq!(measure(&tone(440.0, 0.05, 0.5), 44100)[CLARITY], 0.0);
     }
 }
