@@ -129,6 +129,8 @@ struct Found {
     defects: BTreeMap<&'static str, Vec<u32>>,
     /// The opening against the rest: triggers and notes per beat.
     early: [f64; 2],
+    /// Notes per beat over the chart.
+    density: f64,
 }
 
 impl Found {
@@ -137,13 +139,15 @@ impl Found {
     }
 }
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 12] = [
     "1hand-trill",
     "jumptrill",
     "trig-trill",
     "trig-trill-early",
     "roll-notes",
     "jack-other",
+    "jack8",
+    "jack16",
     "anchor",
     "full-hand",
     "silent",
@@ -272,6 +276,14 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
             {
                 f.add("jack-other", b.bar);
             }
+            // The same without the sounds, to set beside hand-made charts
+            // (which have none): an eighth or sooner, and a sixteenth or sooner.
+            if b.beat - a.beat <= B8 + EPS && !between {
+                f.add("jack8", b.bar);
+                if b.beat - a.beat <= B16 + EPS {
+                    f.add("jack16", b.bar);
+                }
+            }
         }
         let mut s = 0;
         while s < seq.len() {
@@ -325,6 +337,9 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
         }
     };
     f.early = [ratio(et, lt), ratio(en, ln)];
+    if let (Some(a), Some(b)) = (ps.first(), ps.last()) {
+        f.density = ps.len() as f64 / (b.beat - a.beat).max(1.0);
+    }
     // Only the triggers count: an arrangement keeps the notes, so how busy
     // the opening is in notes is the song's, not the arranger's.
     if f.early[0] > OPEN_TRIGGERS && et >= 0.25 {
@@ -379,6 +394,10 @@ fn arrangement(name: &str) -> Option<Arrange> {
             auto: true,
             ..Default::default()
         });
+    }
+    // An arrangement key (`4k+hand+split...`) as it is.
+    if name.contains('+') {
+        return Arrange::parse(name);
     }
     Preset::parse(name).map(|p| p.arrange(lane_count()))
 }
@@ -445,7 +464,7 @@ struct Report {
     quiet: bool,
     headed: bool,
     charts: usize,
-    total: BTreeMap<String, (usize, [usize; 10], Vec<[f64; 10]>)>,
+    total: BTreeMap<String, (usize, [usize; 12], Vec<[f64; 12]>)>,
 }
 
 impl Report {
@@ -466,7 +485,7 @@ impl Report {
         if !self.quiet || !self.headed {
             self.headed = true;
             println!(
-                "{:<8} {:>5} {:>5}  {}  open t n",
+                "{:<8} {:>5} {:>5}  {}  open t n  n/beat",
                 "preset",
                 "notes",
                 "trig",
@@ -493,13 +512,14 @@ impl Report {
             }
             if !self.quiet {
                 println!(
-                    "{:<8} {:>5} {:>4}%  {}  {:.2} {:.2}",
+                    "{:<8} {:>5} {:>4}%  {}  {:.2} {:.2}  {:.2}",
                     preset,
                     f.notes,
                     f.triggers * 100 / f.notes.max(1),
                     counts.map(|c| format!("{c:>6}")).join(" "),
                     f.early[0],
                     f.early[1],
+                    f.density,
                 );
                 if self.bars {
                     for (n, bs) in &f.defects {
@@ -536,7 +556,7 @@ impl Report {
             };
             let all = counts.map(|c| c as f64 * 1000.0 / (*notes).max(1) as f64);
             let pct = |q: f64| {
-                std::array::from_fn::<f64, 10, _>(|k| {
+                std::array::from_fn::<f64, 12, _>(|k| {
                     let mut v: Vec<f64> = rates.iter().map(|r| r[k]).collect();
                     v.sort_by(f64::total_cmp);
                     v[((v.len() - 1) as f64 * q).round() as usize]

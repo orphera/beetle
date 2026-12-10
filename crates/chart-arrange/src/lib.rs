@@ -754,10 +754,11 @@ const TRILL_MS: i64 = 140;
 pub(crate) const TRILL_FREE: u8 = 4;
 /// Keyboard charts: hits on a lane this close one after another (about an
 /// eighth) make an anchor; this many in a row are free, and each more costs
-/// `ANCHOR`.
+/// `ANCHOR`, the same each time: a cost growing with the anchor came to more
+/// than a jack, and dense 4K chords took jacks a sixteenth apart instead.
 const ANCHOR_MS: i64 = 230;
 const ANCHOR_FREE: u8 = 4;
-const ANCHOR: f64 = 200.0;
+const ANCHOR: f64 = 100.0;
 const HAND_TRILL: f64 = 30.0;
 
 /// Each hand's trill (`State::trill`) after a group on the lanes `mask` at
@@ -2122,7 +2123,7 @@ fn search(
                         && s.streak[l] >= ANCHOR_FREE
                         && double != Some(l)
                     {
-                        cost += ANCHOR * (s.streak[l] + 1 - ANCHOR_FREE) as f64;
+                        cost += ANCHOR;
                     }
                     if let Some(t) = target {
                         cost += prefer * (l as f64 - t).abs();
