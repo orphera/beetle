@@ -7,14 +7,16 @@
 //! On 8 lanes (two triggers outside six keys), for keyboard charts:
 //!
 //! 0. The keys call, the triggers answer. The keys play what has a pitch
-//!    (`sound::CLARITY`), in the scale; the triggers are outside it and
+//!    (`sound::CLARITY`, or less clearly when most of its instrument's hits
+//!    do: a line stays a line), in the scale; the triggers are outside it and
 //!    answer between the call's notes: sounds with no clear pitch, and low
 //!    stabs between a melody's notes. A bar's first half answers on the left
 //!    trigger, its second on the right, a couplet. A sound that keeps the beat
 //!    (`pulse`) is not an answer: it plays by itself, and calls on the keys
 //!    only in bars where nothing else does.
 //! 1. Higher is further right: the keys follow the pitch against the bar's
-//!    middle pitch, so the melody's shape is drawn as it is.
+//!    middle pitch, so the melody's shape is drawn as it is (by the order of
+//!    the pitches when there are more than the keys).
 //! 2. A drum that rolls (four hits or more, an eighth apart or closer)
 //!    trills between the triggers.
 //! 3. The scratch is always a trigger.
@@ -23,6 +25,8 @@
 //!    sounds, so a bar that comes back looks the same.
 //! 7. The answers grow through the song: early on, and where the keys
 //!    already move in sixteenths, a roll trills only on the eighths.
+//! 8. A stream of single notes quicker than eighths goes hand to hand,
+//!    each hand by pitch over its own three keys (`hands`).
 //!
 //! (Rule 5 of the plan, both triggers on a phrase's first crash, is left out:
 //! it needs a note of no sound.) Other lane counts and GFDM parts are not
@@ -38,6 +42,9 @@ const KEYS: [u8; 6] = [1, 2, 3, 4, 5, 6];
 /// Tuned on Poppin' Shower's key sounds: leads, pianos and basses 0.66 and
 /// up, cymbals, hats, claps and breaks 0.45 and under.
 const TONE: f32 = 0.5;
+/// How clearly a sound has its pitch to be in the scale when most of its
+/// instrument's hits are (a synth line sliced into sixteenths, AXION).
+const TONE_LINE: f32 = 0.3;
 /// An eighth of a bar, in bars.
 const EIGHTH: f64 = 0.125;
 const EPS: f64 = 1e-6;
@@ -50,7 +57,8 @@ const STAIR_MIN: usize = 5;
 /// that low voice is stabs that answer (rule 0).
 const SPLIT: f64 = 7.0;
 const STAB_SHARE: f64 = 0.8;
-/// Semitones a key apart at most (rule 1).
+/// Semitones a key apart in an unheard chart, where the original lane
+/// stands for the pitch.
 const STEP: f64 = 2.0;
 /// The share of the song in which answers stay on eighths (rule 7).
 const EARLY: f64 = 0.25;
@@ -67,6 +75,9 @@ const PULSE_MIN: usize = 4;
 const PULSE_SAME: f64 = 0.75;
 /// Calls a bar (distinct times) under which the beat joins them.
 const FEW: usize = 6;
+/// Single calls quicker than an eighth from which they go hand to hand
+/// (rule 8).
+const STREAM_MIN: usize = 4;
 /// Slots of an eighth.
 const SLOT8: u16 = BAR_SLOTS / 8;
 
@@ -154,6 +165,19 @@ pub(crate) fn arrange(
 fn notes(from: u8, groups: &[Group], sounds: Option<&Sounds>) -> Vec<N> {
     let first_bar = groups.first().map_or(0, |g| g.bar);
     let inst = sounds.map(instruments).unwrap_or_default();
+    let inst_of = |key: u16| inst.get(&key).copied().unwrap_or(key);
+    let clear = |s: &Sound| s[CLARITY] >= TONE && s[PITCH] > 0.0;
+    // The instruments most of whose hits have a clear pitch: their other
+    // hits, heard less clearly, are of the same line.
+    let mut hits: std::collections::HashMap<u16, (usize, usize)> = Default::default();
+    for nt in groups.iter().flat_map(|g| &g.notes) {
+        if let Some(s) = sounds.and_then(|m| m.get(&nt.key)) {
+            let e = hits.entry(inst_of(nt.key)).or_default();
+            e.0 += clear(s) as usize;
+            e.1 += 1;
+        }
+    }
+    let line = |key: u16| hits.get(&inst_of(key)).is_some_and(|&(p, n)| p * 2 > n);
     let mut out = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
         let low_origin = g
@@ -179,7 +203,10 @@ fn notes(from: u8, groups: &[Group], sounds: Option<&Sounds>) -> Vec<N> {
             let pitch = match (sounds, s) {
                 // Not heard: the original lane stands for the pitch.
                 (None, _) => Some(nt.origin as f64 * STEP),
-                (Some(_), Some(s)) if s[CLARITY] >= TONE && s[PITCH] > 0.0 => Some(s[PITCH] as f64),
+                (Some(_), Some(s)) if clear(s) => Some(s[PITCH] as f64),
+                (Some(_), Some(s)) if s[CLARITY] >= TONE_LINE && s[PITCH] > 0.0 && line(nt.key) => {
+                    Some(s[PITCH] as f64)
+                }
                 _ => None,
             };
             out.push(N {
@@ -189,7 +216,7 @@ fn notes(from: u8, groups: &[Group], sounds: Option<&Sounds>) -> Vec<N> {
                 ms: g.ms,
                 bar: g.bar,
                 slot: g.slot,
-                inst: inst.get(&nt.key).copied().unwrap_or(nt.key),
+                inst: inst_of(nt.key),
                 pitch,
                 bright: s.map_or(nt.origin as f64, |s| s[1] as f64),
                 loud: s.map_or(0.0, |s| s[0] as f64),
@@ -634,27 +661,85 @@ fn want_keys(ns: &mut [N]) {
             }
             None => spread(ns, &calls, &KEYS),
         }
+        hands(ns, start, end);
         start = end;
     }
 }
 
+/// Rule 8: a stream of single calls a sixteenth apart (`STREAM_MIN` or
+/// more) goes hand to hand, each hand taking its notes by pitch over its
+/// three keys. One hand never plays the whole stream: a low pedal would
+/// otherwise want one key and trill with its neighbour (AXION, 2026-12-10).
+/// The stream starts on the hand more of its notes want already.
+fn hands(ns: &mut [N], start: usize, end: usize) {
+    // The calls' times: the call when it is alone, else none (a chord keeps
+    // its keys, and the hands go on alternating past it).
+    let mut times: Vec<(f64, Option<usize>)> = Vec::new();
+    for k in (start..end).filter(|&k| ns[k].role == Role::Call) {
+        match times.last_mut() {
+            Some(last) if (ns[k].t - last.0).abs() < EPS => last.1 = None,
+            _ => times.push((ns[k].t, Some(k))),
+        }
+    }
+    let mut a = 0;
+    while a < times.len() {
+        let mut b = a + 1;
+        while b < times.len() && times[b].0 - times[b - 1].0 < EIGHTH - EPS {
+            b += 1;
+        }
+        let run = &times[a..b];
+        let singles: Vec<(usize, usize)> = run
+            .iter()
+            .enumerate()
+            .filter_map(|(j, t)| t.1.map(|k| (j, k)))
+            .collect();
+        if run.len() >= STREAM_MIN {
+            let right = |k: usize| ns[k].want >= 4;
+            let agree = singles
+                .iter()
+                .filter(|&&(j, k)| right(k) == (j % 2 == 1))
+                .count();
+            let first_right = agree * 2 < singles.len();
+            let (mut lo, mut hi) = (Vec::new(), Vec::new());
+            for &(j, k) in &singles {
+                if (j % 2 == 1) != first_right {
+                    hi.push(k);
+                } else {
+                    lo.push(k);
+                }
+            }
+            spread(ns, &lo, &KEYS[..3]);
+            spread(ns, &hi, &KEYS[3..]);
+        }
+        a = b;
+    }
+}
+
 /// Lays `idx` over `keys` by pitch: the lowest to the first key, the
-/// highest to the last, at most `STEP` semitones a key (and at least one)
-/// around the middle of their range.
+/// highest to the last. Pitches no more than the keys go at least a
+/// semitone a key around the middle of their range, by how far apart they
+/// are; more pitches than keys go by their order, so that a wide line is
+/// not pressed onto its end keys (which then trill, AXION 2026-12-10).
 fn spread(ns: &mut [N], idx: &[usize], keys: &[u8]) {
     let height = |n: &N| n.pitch.unwrap_or(n.bright * 6.0);
     let hs: Vec<f64> = idx.iter().map(|&k| height(&ns[k])).collect();
-    let (Some(lo), Some(hi)) = (
-        hs.iter().copied().min_by(f64::total_cmp),
-        hs.iter().copied().max_by(f64::total_cmp),
-    ) else {
+    let mut ps = hs.clone();
+    ps.sort_by(f64::total_cmp);
+    ps.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    let (Some(&lo), Some(&hi)) = (ps.first(), ps.last()) else {
         return;
     };
     let last = (keys.len() - 1) as f64;
-    let step = ((hi - lo) / last).clamp(1.0, STEP);
+    let by_order = ps.len() > keys.len();
+    let step = ((hi - lo) / last).max(1.0);
     let mid = (lo + hi) / 2.0;
     for (&k, h) in idx.iter().zip(hs) {
-        let x = last / 2.0 + (h - mid) / step;
+        let x = if by_order {
+            let rank = ps.iter().take_while(|&&p| p < h - 0.5).count();
+            rank as f64 * last / (ps.len() - 1) as f64
+        } else {
+            last / 2.0 + (h - mid) / step
+        };
         let i = (x + 0.5).floor().clamp(0.0, last) as usize;
         ns[k].want = keys[i];
     }
@@ -871,6 +956,31 @@ mod tests {
         let out = lay_out(&groups);
         let lanes: Vec<u8> = out.iter().map(|l| l[0].unwrap()).collect();
         assert_eq!(lanes, vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_sixteenth_stream_over_a_pedal_goes_hand_to_hand() {
+        // A low pedal (key 1) between higher notes, in sixteenths: every
+        // pedal note wants the lowest key, and one hand would trill it.
+        let groups: Vec<Group> = (0..16u16)
+            .map(|x| {
+                let key = if x % 2 == 0 {
+                    1
+                } else {
+                    [5, 8, 12, 10][(x / 2 % 4) as usize]
+                };
+                group(0, x * SLOT16, &[(key, 1)])
+            })
+            .collect();
+        let out = lay_out(&groups);
+        let lanes: Vec<u8> = out.iter().map(|l| l[0].unwrap()).collect();
+        let right = |l: u8| l >= 4;
+        for w in lanes.windows(2) {
+            assert!(
+                (1..=6).contains(&w[0]) && right(w[0]) != right(w[1]),
+                "{lanes:?}"
+            );
+        }
     }
 
     #[test]

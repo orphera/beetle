@@ -83,6 +83,11 @@ const TONE_HIGH_HZ: f64 = 1600.0;
 /// clearest wins.
 const TONE_FROM_S: [f64; 3] = [0.03, 0.1, 0.17];
 const TONE_LEN_S: f64 = 0.064;
+/// A sound too short for the first window (a sixteenth sliced out of a
+/// synth line, AXION's are 0.1 s) is listened to here instead, from
+/// just past its click, over a shorter window.
+const TONE_SHORT_S: (f64, f64) = (0.008, 0.024);
+const TONE_SHORT_TRUST: f64 = 0.75;
 /// A later window counts only while the sound is still this loud against
 /// the first (energy).
 const TONE_TAIL: f64 = 0.01;
@@ -104,9 +109,12 @@ pub fn tone(mono: &[f64], rate: f64) -> (f64, f64) {
         .collect();
     let mut best = (0.0, 0.0);
     let mut first_energy = None;
+    let at = |from: f64| x.get((from * r) as usize..).unwrap_or(&[]);
     for from in TONE_FROM_S {
-        let start = (from * r) as usize;
-        let Some((midi, clarity, energy)) = yin(x.get(start..).unwrap_or(&[]), r) else {
+        let Some((midi, clarity, energy)) = yin(at(from), r, TONE_LEN_S) else {
+            if first_energy.is_none() {
+                best = short_tone(&at, r);
+            }
             break;
         };
         let first = *first_energy.get_or_insert(energy);
@@ -120,11 +128,19 @@ pub fn tone(mono: &[f64], rate: f64) -> (f64, f64) {
     best
 }
 
+/// A short sound's pitch (`TONE_SHORT_S`), its clearness trusted less
+/// (`TONE_SHORT_TRUST`): a short window hears a pitch in a slice of a drum
+/// loop too (Poppin' Shower's amen 0.6, AXION's synth slices 0.62 to 0.94).
+fn short_tone<'a>(at: &impl Fn(f64) -> &'a [f64], r: f64) -> (f64, f64) {
+    let (from, len) = TONE_SHORT_S;
+    yin(at(from), r, len).map_or((0.0, 0.0), |(p, c, _)| (p, c * TONE_SHORT_TRUST))
+}
+
 /// YIN over one window at the start of `x` (at `r` Hz): the pitch, how
 /// clear it is, and the window's energy; `None` when `x` is too short or
 /// silent.
-fn yin(x: &[f64], r: f64) -> Option<(f64, f64, f64)> {
-    let w = (TONE_LEN_S * r) as usize;
+fn yin(x: &[f64], r: f64, len: f64) -> Option<(f64, f64, f64)> {
+    let w = (len * r) as usize;
     let (min_lag, max_lag) = ((r / TONE_HIGH_HZ) as usize, (r / TONE_LOW_HZ) as usize);
     if min_lag < 2 || x.len() < w + max_lag + 2 {
         return None;
@@ -215,7 +231,9 @@ mod tests {
             .collect();
         let m = measure(&noise, 44100);
         assert!(m[CLARITY] < 0.5, "noise: {m:?}");
-        // Too short to listen to.
-        assert_eq!(measure(&tone(440.0, 0.05, 0.5), 44100)[CLARITY], 0.0);
+        // A sixteenth's slice is heard from its start; a click is too short.
+        let m = measure(&tone(440.0, 0.06, 0.5), 44100);
+        assert!((m[PITCH] - 69.0).abs() < 0.3 && m[CLARITY] > 0.7, "{m:?}");
+        assert_eq!(measure(&tone(440.0, 0.02, 0.5), 44100)[CLARITY], 0.0);
     }
 }
