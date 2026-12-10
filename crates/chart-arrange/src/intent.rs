@@ -889,6 +889,13 @@ impl Lanes {
         self.run[i] >= ANCHOR_FREE && ms - self.last[i] <= ANCHOR_MS && self.voice[i] != v
     }
 
+    /// Whether another sound than `v` hit key `l` about an eighth before
+    /// `ms`: a hit of `v` there would be a jack of two sounds.
+    fn jacks(&self, l: u8, ms: i64, v: Voice) -> bool {
+        let i = l as usize;
+        KEYS.contains(&l) && ms - self.last[i] <= ANCHOR_MS && self.voice[i] != v
+    }
+
     fn hides(&self, mask: u16, ms: i64) -> bool {
         let busy = (0..8)
             .filter(|&l| self.held[l] >= ms)
@@ -899,7 +906,10 @@ impl Lanes {
 
 /// The lanes, clashes moved: a trigger to the other trigger (never both
 /// at once), a key to the nearest free key on its hand, then the other;
-/// else it plays by itself.
+/// else it plays by itself. A call on a key another sound hit an eighth
+/// before steps to the key beside it on the hand, the way the pitch goes
+/// (hand to hand streams pressed several pitches onto one key of three,
+/// AXION 2026-12-11).
 fn lay(ns: &[N], jack: f64, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     let mut out: Vec<Vec<Option<u8>>> = groups.iter().map(|g| vec![None; g.notes.len()]).collect();
     let mut st = Lanes {
@@ -999,7 +1009,28 @@ fn fill(ns: &[N], jack: f64, out: &mut [Vec<Option<u8>>]) {
 
 fn pick(st: &Lanes, w: u8, ms: i64, taken: u16, v: Voice) -> Option<u8> {
     let key = KEYS.contains(&w);
+    let hand = |l: u8| l >= 4;
     if st.free(w, ms, taken) && !(key && st.anchors(w, ms, v)) {
+        if key && st.jacks(w, ms, v) {
+            // Another sound just hit this key: the key beside it on the
+            // hand, the way the pitch goes from that sound.
+            let up = match (v.1, st.voice[w as usize].1) {
+                (Some(a), Some(b)) => a >= b,
+                _ => true,
+            };
+            let side = [w + 1, w - 1];
+            let order = if up { side } else { [side[1], side[0]] };
+            let ok = |l: u8| {
+                KEYS.contains(&l)
+                    && hand(l) == hand(w)
+                    && st.free(l, ms, taken)
+                    && !st.jacks(l, ms, v)
+                    && !st.anchors(l, ms, v)
+            };
+            if let Some(l) = order.into_iter().find(|&l| ok(l)) {
+                return Some(l);
+            }
+        }
         return Some(w);
     }
     if w == LT || w == RT {
@@ -1008,9 +1039,15 @@ fn pick(st: &Lanes, w: u8, ms: i64, taken: u16, v: Voice) -> Option<u8> {
         let none_yet = taken & (1 << LT | 1 << RT) == 0;
         return (none_yet && st.free(other, ms, taken)).then_some(other);
     }
-    let hand = |l: u8| l >= 4;
     let mut tries: Vec<u8> = KEYS.iter().copied().filter(|&l| l != w).collect();
-    tries.sort_by_key(|&l| (st.anchors(l, ms, v), hand(l) != hand(w), l.abs_diff(w)));
+    tries.sort_by_key(|&l| {
+        (
+            st.anchors(l, ms, v),
+            st.jacks(l, ms, v),
+            hand(l) != hand(w),
+            l.abs_diff(w),
+        )
+    });
     // A key that would go on to an anchor only if nothing else is free; the
     // wanted key before the others then.
     let moved = tries.iter().copied().find(|&l| st.free(l, ms, taken));
