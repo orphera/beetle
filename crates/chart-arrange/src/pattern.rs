@@ -5,8 +5,10 @@
 //! stairs, a zigzag, a trill). Rules then mend what cannot be played: a lane
 //! hit again too soon, a lane a long note holds, two very quick notes on one
 //! hand, and on keyboard charts a one-hand trill gone on too long (the note
-//! to the other hand; on 4K a pair split between the hands to one hand). On
-//! 8K the outer lanes take only triggers.
+//! to the other hand; on 4K a pair split between the hands to one hand) and,
+//! with three keys a hand (6K, 8K's inner six), a hand on all three at once
+//! (the key nearest the middle to the other hand). On 8K the outer lanes
+//! take only triggers.
 //!
 //! The rates come from hand-made charts measured chunk by chunk
 //! (`docs/plans/2026-11-22-chart-learning-plan.md` 4절).
@@ -255,13 +257,22 @@ fn lean(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
     let mut side = (lay.rng.next_u64() & 1) as usize;
     for &s in sizes {
         let half = k / 2;
+        // How many the leaning hand takes: all it can, or on a keyboard
+        // chart with three lanes a hand, about half (a hand on all three of
+        // its keys at once is rare in hand-made charts: DJMAX 6B 6.6 a
+        // thousand notes).
+        let lean_n = if lay.keys && half >= 3 {
+            s.div_ceil(2).max(s.saturating_sub(half))
+        } else {
+            half
+        };
         let mut lanes: Vec<u8> = Vec::new();
         for j in 0..s.min(k) {
             // Fill the leaning hand first, then the other.
-            let (h, idx) = if j < half {
+            let (h, idx) = if j < lean_n {
                 (side, j)
             } else {
-                (1 - side, j - half)
+                (1 - side, j - lean_n)
             };
             let pick = (lay.rng.next_u64() as usize + idx) % half;
             let mut l = if h == 0 { pick } else { half + pick };
@@ -415,11 +426,25 @@ fn vocab(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
                 } else {
                     // A jumptrill: a set on one hand, then its mirror on
                     // the other.
-                    let set: Vec<usize> = if f.side == 0 {
-                        f.hand.clone()
+                    let mirror = |set: &[usize]| set.iter().map(|&l| k - 1 - l).collect();
+                    let (mut set, other): (Vec<usize>, Vec<usize>) = if f.side == 0 {
+                        (f.hand.clone(), mirror(&f.hand))
                     } else {
-                        f.hand.iter().map(|&l| k - 1 - l).collect()
+                        (mirror(&f.hand), f.hand.clone())
                     };
+                    if lay.keys && half >= 3 && s >= 3 {
+                        // A keyboard chart: two keys of the hand, the rest
+                        // from the other hand (not all three of one hand at
+                        // once), first the key its next set leaves out, so
+                        // no key there is hit every time.
+                        set = set[..2]
+                            .iter()
+                            .chain(&other[2..])
+                            .chain(&other[..2])
+                            .chain(&set[2..])
+                            .copied()
+                            .collect();
+                    }
                     push_set(&mut out, &set, s, k);
                     f.side = 1 - f.side;
                 }
@@ -738,6 +763,32 @@ pub(crate) fn arrange(
                         if note.hold_ms > 0 {
                             lay.held[l as usize] = g.ms + note.hold_ms as i64;
                         }
+                    }
+                }
+            }
+            if lay.keys && lay.inner.len() == 6 && (3..6).contains(&(t - s)) {
+                // Three keys a hand: a hand on all three at once gives the
+                // one nearest the middle to the other hand, on its key
+                // rested longest.
+                for h in 0..2 {
+                    let keys = &lay.inner[h * 3..h * 3 + 3];
+                    let on = |l: u8| (s..t).any(|j| want[j] == Some(l));
+                    if !keys.iter().all(|&l| on(l)) {
+                        continue;
+                    }
+                    let (inner, other) = if h == 0 {
+                        (keys[2], &lay.inner[3..])
+                    } else {
+                        (keys[0], &lay.inner[..3])
+                    };
+                    let to = other
+                        .iter()
+                        .copied()
+                        .filter(|&l| !on(l))
+                        .min_by_key(|&l| lay.last[l as usize]);
+                    if let Some(to) = to {
+                        let j = (s..t).find(|&j| want[j] == Some(inner)).unwrap();
+                        want[j] = Some(to);
                     }
                 }
             }
