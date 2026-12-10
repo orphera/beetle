@@ -4,12 +4,17 @@
 //! chunk's shape; a new one takes a pattern (chords between the hands,
 //! stairs, a zigzag, a trill). Rules then mend what cannot be played: a lane
 //! hit again too soon, a lane a long note holds, two very quick notes on one
-//! hand. On 8K the outer lanes take only triggers.
+//! hand, and on keyboard charts a one-hand trill gone on too long (the note
+//! to the other hand; on 4K a pair split between the hands to one hand). On
+//! 8K the outer lanes take only triggers.
 //!
 //! The rates come from hand-made charts measured chunk by chunk
 //! (`docs/plans/2026-11-22-chart-learning-plan.md` 4절).
 
-use crate::{trig_ok, trig_pref, Arrange, Group, Note, Source, SplitMix64, BAR_SLOTS, MAX_LANES};
+use crate::{
+    hand_trills, trig_ok, trig_pref, Arrange, Group, Note, Source, SplitMix64, BAR_SLOTS,
+    MAX_LANES, TRILL_FREE,
+};
 
 /// How far back a chunk looks for one to repeat, bars.
 const REPEAT_BARS: u32 = 16;
@@ -103,6 +108,11 @@ struct Lay {
     /// laid with `vocab` was (to go on with in the next half bar).
     at: u32,
     fig: Option<Fig>,
+    /// A keyboard chart: no one-hand trill longer than `TRILL_FREE`, and
+    /// on 4K chords quickly in turn mostly one hand each (12 34).
+    keys: bool,
+    /// Each hand's trill so far (`crate::hand_trills`).
+    trill: [(i64, u8, u8, u8); 2],
 }
 
 /// `voc`: a chord figure under way: split stairs (where the pair is and
@@ -278,6 +288,11 @@ const VOC_BUSY_CHORDS: usize = 2;
 /// chords, 18.7% of the groups, IIDX `pat+voc` 17.1% with these shares.
 const VOC_SPLIT: f64 = 0.45;
 const VOC_JUMPTRILL: f64 = 0.45;
+/// The same on 4K keyboard charts, where split stairs can only go back and
+/// forth (13 24 13): both hands trill. DJMAX 4B lays 70% of quick chord
+/// runs one hand each in turn (12 34), 30% split.
+const VOC_SPLIT_4K: f64 = 0.15;
+const VOC_JUMPTRILL_4K: f64 = 0.75;
 /// `voc`: how a busy chunk of single notes is laid, in turn: stairs, a
 /// bent stair, a trill, a zigzag, else an anchor. DJMAX 8B, bars of twelve
 /// groups or more: stairs 19%, trills 12%, two-hand runs 10% (B55 M2).
@@ -354,9 +369,14 @@ fn vocab(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
         // stairs run 3.8 groups, often over a half bar's edge); else a new
         // one.
         let going = lay.fig.take().filter(|f| f.at + 1 == lay.at);
+        let (split, jumptrill) = if lay.keys && k == 4 {
+            (VOC_SPLIT_4K, VOC_JUMPTRILL_4K)
+        } else {
+            (VOC_SPLIT, VOC_JUMPTRILL)
+        };
         let fig = match going {
             Some(f) => Some(f),
-            None if r < VOC_SPLIT => Some(Fig {
+            None if r < split => Some(Fig {
                 split: true,
                 step: lay.rng.next_u64() as usize % span,
                 up: lay.rng.next_u64() & 1 == 0,
@@ -364,7 +384,7 @@ fn vocab(lay: &mut Lay, sizes: &[usize]) -> Vec<u8> {
                 side: 0,
                 at: 0,
             }),
-            None if r < VOC_SPLIT + VOC_JUMPTRILL => {
+            None if r < split + jumptrill => {
                 let mut hand: Vec<usize> = if half == 3 {
                     vec![0, 2, 1]
                 } else {
@@ -509,6 +529,8 @@ pub(crate) fn arrange(
         voc: a.voc,
         at: 0,
         fig: None,
+        keys: matches!(kind, Source::Keys { .. }),
+        trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
     };
     let half = BAR_SLOTS / 2;
     let own: Vec<usize> = (0..groups.len())
@@ -719,11 +741,34 @@ pub(crate) fn arrange(
                     }
                 }
             }
+            if t - s == 2 && lay.keys && n == 4 {
+                // 4K: two notes split between the hands that keep both
+                // hands trilling go on one hand, the one rested longer.
+                let w = |j: usize| want[j].unwrap_or(0);
+                let mask = 1u16 << w(s) | 1 << w(s + 1);
+                let next = hand_trills(&lay.trill, mask, g.ms, n / 2);
+                if lay.hand(w(s)) != lay.hand(w(s + 1)) && next.iter().any(|t| t.3 > TRILL_FREE) {
+                    let h = if lay.trill[0].0 <= lay.trill[1].0 {
+                        0
+                    } else {
+                        2
+                    };
+                    want[s] = Some(h);
+                    want[s + 1] = Some(h + 1);
+                }
+            }
             for j in s..t {
                 let mut w = want[j].unwrap_or(lay.inner[0]);
                 if t - s == 1 && quick_hand == Some(lay.hand(w)) {
                     // Over to the mirror lane on the other hand.
                     w = (n - 1 - w as usize) as u8;
+                }
+                if t - s == 1 && lay.keys {
+                    // A hand's trill gone on too long: the other hand.
+                    let h = lay.hand(w) as usize;
+                    if hand_trills(&lay.trill, 1 << w, g.ms, n / 2)[h].3 > TRILL_FREE {
+                        w = (n - 1 - w as usize) as u8;
+                    }
                 }
                 if let Some(l) = lay.nearest(w, g.ms, taken) {
                     if hide.iter().any(|&side| (taken | 1 << l) & side == side) {
@@ -732,6 +777,17 @@ pub(crate) fn arrange(
                     taken |= 1 << l;
                     got[j] = Some(l);
                 }
+            }
+            if lay.keys {
+                let mask = out[gi]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, l)| {
+                        let item = (s..t).find(|&j| items[j].i == i);
+                        item.map_or(*l, |j| got[j])
+                    })
+                    .fold(0u16, |m, l| m | 1 << l);
+                lay.trill = hand_trills(&lay.trill, mask, g.ms, n / 2);
             }
             for j in s..t {
                 if let Some(l) = got[j] {
@@ -929,6 +985,8 @@ mod tests {
             voc: true,
             at: 0,
             fig: None,
+            keys: false,
+            trill: [(i64::MIN / 4, u8::MAX, u8::MAX, 0); 2],
         }
     }
 

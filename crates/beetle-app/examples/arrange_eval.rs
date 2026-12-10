@@ -20,7 +20,9 @@
 //!   one hand on all its lanes, are only where a hand has three lanes or more.
 //! - `GFDM=<disc image>` checks GFDM charts arranged by the disc plugin
 //!   (`gfdm`).
-//! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only.
+//! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only;
+//!   `DUMP=34-36` prints those bars note by note, the original beside each
+//!   arrangement.
 
 #[allow(dead_code)]
 #[path = "../src/arrange_chart.rs"]
@@ -135,8 +137,9 @@ impl Found {
     }
 }
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "1hand-trill",
+    "jumptrill",
     "trig-trill",
     "trig-trill-early",
     "roll-notes",
@@ -210,7 +213,13 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
     let early_end = first + (last - first) * EARLY;
     let tone = |p: &P| sounds.get(&p.wav).is_some_and(|s| s[CLARITY] >= TONE);
 
-    // One-hand trills: each hand's single notes on its keys.
+    // One-hand trills: each hand's single notes on its keys. Where the other
+    // hand hits with most of them, both hands trill together (a jumptrill,
+    // as a stream of two-note chords on 4 lanes must be): counted apart.
+    let both = |beat: f64, h: usize| {
+        ps.iter()
+            .any(|p| hand(p.lane) != h && (p.beat - beat).abs() < EPS)
+    };
     for h in 0..2 {
         let seq: Vec<P> = ts
             .iter()
@@ -221,8 +230,16 @@ fn check(ps: &[P], sounds: &chart_arrange::Sounds) -> Found {
             .collect();
         // A hand's notes on the trigger break its key trill.
         for run in seq.split(|p| is_trigger(p.lane)) {
-            for (s, _) in trills(run) {
-                f.add("1hand-trill", run[s].bar);
+            for (s, e) in trills(run) {
+                let with = run[s..e].iter().filter(|p| both(p.beat, h)).count();
+                if with * 2 > e - s {
+                    // One count for the two hands' trill.
+                    if h == 0 {
+                        f.add("jumptrill", run[s].bar);
+                    }
+                } else {
+                    f.add("1hand-trill", run[s].bar);
+                }
             }
         }
     }
@@ -366,14 +383,69 @@ fn arrangement(name: &str) -> Option<Arrange> {
     Preset::parse(name).map(|p| p.arrange(lane_count()))
 }
 
+/// The notes of bars `from` to `to`, a line a time: the original's lanes
+/// (scratch then keys, by the key's number), then each arrangement's.
+fn dump(from: u32, to: u32, original: Option<&[P]>, laid: &[(String, Vec<P>)]) {
+    let pick = |ps: &[P]| -> Vec<P> {
+        ps.iter()
+            .filter(|p| p.bar >= from && p.bar <= to)
+            .copied()
+            .collect()
+    };
+    let orig = original.map(pick).unwrap_or_default();
+    let sets: Vec<Vec<P>> = laid.iter().map(|(_, ps)| pick(ps)).collect();
+    let mut beats: Vec<(f64, u32)> = orig
+        .iter()
+        .chain(sets.iter().flatten())
+        .map(|p| (p.beat, p.bar))
+        .collect();
+    beats.sort_by(|a, b| a.0.total_cmp(&b.0));
+    beats.dedup_by(|a, b| (a.0 - b.0).abs() < EPS);
+    let row = |ps: &[P], beat: f64, width: u8, mark: &dyn Fn(u8) -> char| -> String {
+        (0..width)
+            .map(|l| {
+                if ps
+                    .iter()
+                    .any(|p| p.lane == l && (p.beat - beat).abs() < EPS)
+                {
+                    mark(l)
+                } else {
+                    '.'
+                }
+            })
+            .collect()
+    };
+    let head: Vec<String> = laid
+        .iter()
+        .map(|(n, _)| format!("{n:<w$}", w = lane_count() as usize))
+        .collect();
+    println!("  bar  beat  orig      {}", head.join(" "));
+    for (beat, bar) in beats {
+        let o = row(&orig, beat, 8, &|l| {
+            if l == 0 {
+                'S'
+            } else {
+                (b'0' + l) as char
+            }
+        });
+        let a: Vec<String> = sets
+            .iter()
+            .map(|ps| row(ps, beat, lane_count(), &|_| 'x'))
+            .collect();
+        println!("  {bar:>3} {beat:>6.2}  {o}  {}", a.join(" "));
+    }
+}
+
 /// The sums over the charts, by preset, and how to print.
 struct Report {
+    /// `DUMP=from-to`: the bars to print note by note.
+    dump: Option<(u32, u32)>,
     presets: Vec<String>,
     bars: bool,
     quiet: bool,
     headed: bool,
     charts: usize,
-    total: BTreeMap<String, (usize, [usize; 9], Vec<[f64; 9]>)>,
+    total: BTreeMap<String, (usize, [usize; 10], Vec<[f64; 10]>)>,
 }
 
 impl Report {
@@ -383,8 +455,10 @@ impl Report {
         &mut self,
         title: &str,
         sounds: &chart_arrange::Sounds,
+        original: Option<Vec<P>>,
         lay: &dyn Fn(&str) -> Option<Vec<P>>,
     ) {
+        let mut laid: Vec<(String, Vec<P>)> = Vec::new();
         self.charts += 1;
         if !self.quiet {
             println!("== {title}");
@@ -414,6 +488,9 @@ impl Report {
             };
             let f = check(&ps, sounds);
             let counts = NAMES.map(|n| f.defects.get(n).map_or(0, Vec::len));
+            if self.dump.is_some() {
+                laid.push((preset.clone(), ps.clone()));
+            }
             if !self.quiet {
                 println!(
                     "{:<8} {:>5} {:>4}%  {}  {:.2} {:.2}",
@@ -440,6 +517,9 @@ impl Report {
             }
             t.2.push(counts.map(|c| c as f64 * 1000.0 / f.notes.max(1) as f64));
         }
+        if let Some((from, to)) = self.dump {
+            dump(from, to, original.as_deref(), &laid);
+        }
     }
 
     /// Per 1000 notes over all the charts, then the median and the 90th
@@ -456,7 +536,7 @@ impl Report {
             };
             let all = counts.map(|c| c as f64 * 1000.0 / (*notes).max(1) as f64);
             let pct = |q: f64| {
-                std::array::from_fn::<f64, 9, _>(|k| {
+                std::array::from_fn::<f64, 10, _>(|k| {
                     let mut v: Vec<f64> = rates.iter().map(|r| r[k]).collect();
                     v.sort_by(f64::total_cmp);
                     v[((v.len() - 1) as f64 * q).round() as usize]
@@ -526,7 +606,26 @@ fn bms_file(report: &mut Report, path: &Path) {
         "{} ({}, {} notes)",
         name, chart.header.title, chart.total_notes_count
     );
-    report.chart(&title, &sounds, &lay);
+    // The original's lanes as 8 (scratch, keys 1 to 7), for `DUMP`.
+    let original = {
+        let all = PlayMode::Keys8.restricted_lanes().unwrap_or(&[]);
+        let mut ps: Vec<P> = chart
+            .notes
+            .iter()
+            .filter(|n| matches!(n.note_type, NoteType::Tap | NoteType::LongNoteStart))
+            .filter_map(|n| {
+                Some(P {
+                    beat: timing.beat_position(n.measure, n.fraction),
+                    bar: n.measure,
+                    lane: all.iter().position(|&l| l == n.lane)? as u8,
+                    wav: n.wav_id.map_or(0, |w| w.0),
+                })
+            })
+            .collect();
+        ps.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        ps
+    };
+    report.chart(&title, &sounds, Some(original), &lay);
 }
 
 /// The GFDM charts of the disc image `iso`, arranged by the disc plugin
@@ -614,7 +713,7 @@ fn gfdm(report: &mut Report, iso: &str) {
             let timing = TimingModel::from_chart(&chart);
             Some(placed(&chart, &timing))
         };
-        report.chart(&format!("{key} ({})", listed.song_id), &sounds, &lay);
+        report.chart(&format!("{key} ({})", listed.song_id), &sounds, None, &lay);
     }
 }
 
@@ -626,6 +725,10 @@ fn main() {
         std::process::exit(2);
     }
     let mut report = Report {
+        dump: std::env::var("DUMP").ok().and_then(|v| {
+            let (a, b) = v.split_once('-').unwrap_or((&v, &v));
+            Some((a.parse().ok()?, b.parse().ok()?))
+        }),
         presets: std::env::var("PRESETS")
             .unwrap_or_else(|_| "auto,flow,cp,pat,nn,orig,int".into())
             .split(',')

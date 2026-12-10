@@ -37,7 +37,7 @@
 //! | `hand` | quick notes that stay on one hand cost more the longer they do: fast runs go between the hands |
 //! | `vary` | a bar that comes back as it was gets its lanes laid out differently (by the seed) |
 //! | `edge` | 8K: the two outer lanes take only accents (cymbals, kicks and long or chord notes on strong beats), seldom |
-//! | `split` | two notes together go one to each hand, and (6K, 8K) not on lanes side by side |
+//! | `split` | two notes together go one to each hand, and (6K, 8K) not on lanes side by side; on 4K keyboard charts not in a quick run of pairs |
 //! | `jj` | a sound hit twice quickly stays on its lane (a double); a third hit moves |
 //! | `fig` | a sound hit four times or more quickly is laid out as a figure a beat long (stairs, a bent stair, a zigzag, a trill), one figure a bar |
 //! | `motif` | a bar that comes back is played with the same hands as the first time; the lanes may differ |
@@ -61,6 +61,13 @@
 //! | `mix<1-9>` | brings the other parts' notes onto the lanes where the part rests; more the higher |
 //! | `r<0-9>` | how much seeded noise goes into the costs; 0 none |
 //! | `s<seed>` | the seed (decimal); means nothing without `r` or `vary` |
+//!
+//! Keyboard charts are searched with two more costs, always on: a hand's
+//! single notes going back and forth between two lanes about a sixteenth
+//! apart cost after four (a one-hand trill, `hand_trills`), and on 4K two
+//! notes together split between the hands right after another quick pair
+//! split so (both hands trilling: 13 24 13) cost more than one hand each in
+//! turn (12 34), as hand-made 4K charts lay it.
 
 /// The 8K neural arrangement's long triggers (`side`, B42); off since B45.
 const SIDES_ON: bool = false;
@@ -736,6 +743,47 @@ const HAND_RUN: f64 = 70.0;
 /// side by side.
 const SPLIT_HAND: f64 = 120.0;
 const SPLIT_NEXT: f64 = 80.0;
+/// `split`, 4K keyboard charts: a quick two-note group split between the
+/// hands right after another.
+const JUMP_TRILL: f64 = 150.0;
+/// Keyboard charts: a hand's single notes this close are one trill when they
+/// go back and forth between two lanes (about a sixteenth); this many in a
+/// row are free, and each more costs `HAND_TRILL`.
+const TRILL_MS: i64 = 140;
+pub(crate) const TRILL_FREE: u8 = 4;
+const HAND_TRILL: f64 = 30.0;
+
+/// Each hand's trill (`State::trill`) after a group on the lanes `mask` at
+/// `ms`: a hand with one note goes on or starts again, a hand with two
+/// starts again, a hand with none keeps its own.
+pub(crate) fn hand_trills(
+    was: &[(i64, u8, u8, u8); 2],
+    mask: u16,
+    ms: i64,
+    half: usize,
+) -> [(i64, u8, u8, u8); 2] {
+    let mut out = *was;
+    for (h, t) in out.iter_mut().enumerate() {
+        let mine = (mask >> (h * half)) & ((1 << half) - 1);
+        match mine.count_ones() {
+            0 => {}
+            1 => {
+                let lane = (mine.trailing_zeros() as usize + h * half) as u8;
+                let quick = ms - t.0 <= TRILL_MS;
+                let count = if !quick || lane == t.1 || t.1 == u8::MAX {
+                    1
+                } else if t.3 >= 2 && lane == t.2 || t.3 == 1 {
+                    t.3 + 1
+                } else {
+                    2
+                };
+                *t = (ms, lane, t.1, count);
+            }
+            _ => *t = (ms, u8::MAX, u8::MAX, 0),
+        }
+    }
+    out
+}
 /// `jj`: a double may be this much of the shortest repeat apart.
 const DOUBLE: f64 = 0.75;
 /// `fig`: a lane away from a figure's lane; the figures (lanes from the
@@ -800,6 +848,12 @@ struct State {
     group_ms: i64,
     side: u8,
     run: u16,
+    /// The last group's lanes.
+    mask: u16,
+    /// Keyboard charts, each hand: its last single note's ms and lane, the
+    /// lane before, and how many quick single notes in a row went back and
+    /// forth between those two (a one-hand trill).
+    trill: [(i64, u8, u8, u8); 2],
     /// The last outer-lane hit (`edge`, `trig`) and its side (0 left, 1
     /// right, 2 both).
     edge_ms: i64,
@@ -1926,6 +1980,8 @@ fn search(
         group_ms: never,
         side: 2,
         run: 0,
+        mask: 0,
+        trill: [(never, u8::MAX, u8::MAX, 0); 2],
         edge_ms: never,
         edge_side: 2,
         cost: 0.0,
@@ -1948,7 +2004,8 @@ fn search(
     // Per group, reused: each state's note-by-lane costs, the candidates.
     let mut costs: Vec<f64> = Vec::new();
     let mut next: Vec<(f64, u32, u16)> = Vec::new();
-    type Sig = (u16, [u8; MAX_LANES], u8, u8, u8, [i64; MAX_LANES]);
+    type Sig = (u16, [u8; MAX_LANES], u8, u8, u8, [i64; MAX_LANES], u8);
+    let keys = matches!(kind, Source::Keys { .. });
     let mut seen: std::collections::HashSet<Sig> = std::collections::HashSet::new();
 
     for &gi in &play {
@@ -2106,13 +2163,31 @@ fn search(
                     }
                     cost += HAND_LOAD * (h[0] - h[1]).abs();
                 }
+                // 4K keyboard charts: in a quick stream of two notes
+                // together, two split in a row make both hands trill; one
+                // hand each in turn (12 34) is how hand-made charts play it.
+                let chord_stream = n == 4
+                    && matches!(kind, Source::Keys { .. })
+                    && quick
+                    && fit == 2
+                    && s.mask.count_ones() == 2;
                 if a.split && fit == 2 {
                     let (x, y) = (lanes[0] as usize, lanes[1] as usize);
-                    if (x < half) == (y < half) {
+                    let one_hand = (x < half) == (y < half);
+                    if chord_stream {
+                        if !one_hand && side_of(s.mask) == 2 {
+                            cost += JUMP_TRILL;
+                        }
+                    } else if one_hand {
                         cost += SPLIT_HAND;
                     }
                     if n >= 6 && y == x + 1 {
                         cost += SPLIT_NEXT;
+                    }
+                }
+                if keys {
+                    for t in hand_trills(&s.trill, *mask, g.ms, half) {
+                        cost += HAND_TRILL * t.3.saturating_sub(TRILL_FREE) as f64;
                     }
                 }
                 if let Some(Some(hands)) = want.get(gi) {
@@ -2168,6 +2243,12 @@ fn search(
                 recent_edge as u8
             };
             let run_sig = run.min(4 + free_run) as u8;
+            let trill = if keys {
+                hand_trills(&s.trill, mask, g.ms, half)
+            } else {
+                s.trill
+            };
+            let trill_sig = trill[0].3.min(TRILL_FREE + 1) * 8 + trill[1].3.min(TRILL_FREE + 1);
             // The lanes held after this group, and to when.
             let fit = mask.count_ones() as usize;
             let mut held = [0i64; MAX_LANES];
@@ -2184,7 +2265,15 @@ fn search(
                     held[lane as usize] = g.ms + hold;
                 }
             }
-            if !seen.insert((mask, sig, side * a.hand as u8, run_sig, edge_sig, held)) {
+            if !seen.insert((
+                mask,
+                sig,
+                side * a.hand as u8,
+                run_sig,
+                edge_sig,
+                held,
+                trill_sig,
+            )) {
                 continue;
             }
             let mut t = s.clone();
@@ -2197,6 +2286,8 @@ fn search(
             t.group_ms = g.ms;
             t.side = side;
             t.run = run;
+            t.mask = mask;
+            t.trill = trill;
             t.edge_ms = edge_ms;
             t.edge_side = edge_side;
             for (&i, lane) in chosen().zip(lanes()) {
