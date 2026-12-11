@@ -62,6 +62,12 @@ const FULL_HAND: f64 = 10.0;
 /// Keyboard charts: a lane hit this recently (about a 24th at 150 BPM) is
 /// not jacked even where no piece fits.
 const QUICK_JACK_MS: i64 = 70;
+/// 6K and 8K keyboard charts: a step of the single notes the way the
+/// original's lanes go counts this for a piece, the other way against it.
+/// Copies went the original's way 66% of the time and laid stairs and
+/// trills the music had not (play-test 2026-12-11, 6K); `auto` goes it 93%.
+/// Not on 4K, where copies go it 60% and played best.
+const CONTOUR: f64 = 10.0;
 /// 4K keyboard charts: hits on a lane an eighth or less one after another
 /// make an anchor; past this many in a row, each hit of another sound counts
 /// against a piece this much. Copies had 1.4 times the anchors of DJMAX 4B
@@ -795,6 +801,9 @@ struct Lay<'a> {
     run: [u8; MAX_LANES],
     /// Each lane's last voice (`voice`), for jacks.
     vkey: [u32; MAX_LANES],
+    /// Keyboard charts: the last single note laid: where, its lane and its
+    /// original lane (`contour`).
+    single_at: Option<(i64, u8, u8)>,
     /// Keyboard charts: each key sound's voice (`intent::voices`), when the
     /// key sounds were measured.
     vox: HashMap<u16, u32>,
@@ -933,6 +942,36 @@ impl Lay<'_> {
             .count()
     }
 
+    /// 6K and 8K keyboard charts: how the single notes `masks` lays move against how
+    /// the original's lanes move, each a quarter or less after the last:
+    /// one for each step the same way, minus one for each the other way.
+    fn contour(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
+        if self.n < 6 || !matches!(self.kind, Source::Keys { .. }) {
+            return 0.0;
+        }
+        let mut prev = self.single_at;
+        let mut sum = 0i32;
+        for (&gi, &m) in gs.iter().zip(masks) {
+            let g = &groups[gi];
+            let placed = self.place(g, m);
+            if g.notes.len() != 1 || placed.len() != 1 {
+                continue;
+            }
+            let (t, l, o) = (place_at(g), placed[0].1, g.notes[0].origin);
+            if let Some((pt, pl, po)) = prev {
+                if t - pt <= 2 * EIGHTH {
+                    let a = (l as i32 - pl as i32).signum();
+                    let b = (o as i32 - po as i32).signum();
+                    if a != 0 && b != 0 {
+                        sum += if a == b { 1 } else { -1 };
+                    }
+                }
+            }
+            prev = Some((t, l, o));
+        }
+        sum as f64
+    }
+
     /// `jacks8` as a score, against a piece.
     fn jack_score(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
         let w = if matches!(self.kind, Source::Keys { .. }) {
@@ -1069,6 +1108,9 @@ impl Lay<'_> {
                 self.at[l as usize] = place_at(g);
                 self.key[l as usize] = sound(self.kind, &g.notes[i]);
                 self.vkey[l as usize] = self.voice(&g.notes[i]);
+                if g.notes.len() == 1 {
+                    self.single_at = Some((place_at(g), l, g.notes[i].origin));
+                }
                 let hold = g.notes[i].hold_ms;
                 if hold > 0 {
                     self.held[l as usize] = g.ms + hold as i64 + 1;
@@ -1186,6 +1228,7 @@ impl Lay<'_> {
                     score += MOTION * self.motion(groups, gs, &masks);
                 }
                 score += self.jack_score(groups, gs, &masks);
+                score += CONTOUR * self.contour(groups, gs, &masks);
                 score -= FULL_HAND * self.full_hands(groups, gs, &masks) as f64;
                 score -= ANCHOR * self.anchors(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
@@ -1226,6 +1269,7 @@ impl Lay<'_> {
             }
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 + self.jack_score(groups, &[gi], &[m])
+                + CONTOUR * self.contour(groups, &[gi], &[m])
                 - FULL_HAND * self.full_hands(groups, &[gi], &[m]) as f64
                 - ANCHOR * self.anchors(groups, &[gi], &[m]) as f64
                 + if off("voice") {
@@ -1330,6 +1374,7 @@ fn run(
         key: [0; MAX_LANES],
         run: [0; MAX_LANES],
         vkey: [0; MAX_LANES],
+        single_at: None,
         vox: match (kind, sounds) {
             (Source::Keys { .. }, Some(s)) => crate::intent::voices(s),
             _ => HashMap::new(),
