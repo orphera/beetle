@@ -62,13 +62,16 @@
 //! | `r<0-9>` | how much seeded noise goes into the costs; 0 none |
 //! | `s<seed>` | the seed (decimal); means nothing without `r` or `vary` |
 //!
-//! Keyboard charts are searched with three more costs, always on: a hand's
+//! Keyboard charts are searched with four more costs, always on: a hand's
 //! single notes going back and forth between two lanes about a sixteenth
 //! apart cost after four (a one-hand trill, `hand_trills`); a lane hit about
 //! every eighth costs after four hits (an anchor; not one sound kept on its
 //! lane); and on 4K two notes together split between the hands right after
 //! another quick pair split so (both hands trilling: 13 24 13) cost more
-//! than one hand each in turn (12 34), as hand-made 4K charts lay it.
+//! than one hand each in turn (12 34), as hand-made 4K charts lay it; and
+//! a lane hit about an eighth before costs for another sound and less than
+//! nothing for the same one (an instrument's pitch, `intent::voices`): a
+//! jack of one sound is how hand-made charts with key sounds jack.
 
 /// The 8K neural arrangement's long triggers (`side`, B42); off since B45.
 const SIDES_ON: bool = false;
@@ -759,6 +762,10 @@ pub(crate) const TRILL_FREE: u8 = 4;
 const ANCHOR_MS: i64 = 230;
 const ANCHOR_FREE: u8 = 4;
 const ANCHOR: f64 = 100.0;
+/// Keyboard charts: a lane another sound hit `ANCHOR_MS` or less before
+/// costs this, and one the same sound hit that close this less.
+const OTHER_SOUND: f64 = 100.0;
+const SAME_SOUND: f64 = 50.0;
 const HAND_TRILL: f64 = 30.0;
 
 /// Each hand's trill (`State::trill`) after a group on the lanes `mask` at
@@ -865,6 +872,8 @@ struct State {
     /// Keyboard charts: each lane's hits in a row, each `ANCHOR_MS` or less
     /// after the last.
     streak: [u8; MAX_LANES],
+    /// Keyboard charts: each lane's last sound (`voice_of`).
+    snd: [u32; MAX_LANES],
     /// The last outer-lane hit (`edge`, `trig`) and its side (0 left, 1
     /// right, 2 both).
     edge_ms: i64,
@@ -1886,7 +1895,12 @@ fn arrange_base(
     if a.sect && kind == Source::Drums {
         return sect_drums(&a, groups, a.jack_ms.unwrap_or(jack_ms) as f64);
     }
-    let (masks, lanes) = search(&a, kind, jack_ms, groups, &[]);
+    // A keyboard chart's notes by voice (instrument and pitch, B59).
+    let voices = match (kind, sounds) {
+        (Source::Keys { .. }, Some(s)) => intent::voices(s),
+        _ => Default::default(),
+    };
+    let (masks, lanes) = search(&a, kind, jack_ms, groups, &[], &voices);
     if !a.motif {
         return lanes;
     }
@@ -1899,7 +1913,17 @@ fn arrange_base(
             *hands = None;
         }
     }
-    search(&a, kind, jack_ms, groups, &want).1
+    search(&a, kind, jack_ms, groups, &want, &voices).1
+}
+
+/// A note's sound for the search's lane memory: its voice (`intent::voices`)
+/// when the key sounds were measured, else its key sound, else its lane.
+fn voice_of(kind: Source, n: &Note, voices: &std::collections::HashMap<u16, u32>) -> u32 {
+    match voices.get(&n.key) {
+        Some(&v) => 0x8000_0000 | v,
+        None if matches!(kind, Source::Keys { .. }) && n.key != 0 => 0x1_0000 | n.key as u32,
+        None => identity(kind, n) as u32,
+    }
 }
 
 /// The placement with the lowest cost: each group's lane mask, and each
@@ -1911,6 +1935,7 @@ fn search(
     jack_ms: u16,
     groups: &[Group],
     want: &[Option<u8>],
+    voices: &std::collections::HashMap<u16, u32>,
 ) -> (Vec<u16>, Vec<Vec<Option<u8>>>) {
     let a = *a;
     let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
@@ -2001,6 +2026,7 @@ fn search(
         mask: 0,
         trill: [(never, u8::MAX, u8::MAX, 0); 2],
         streak: [0; MAX_LANES],
+        snd: [u32::MAX; MAX_LANES],
         edge_ms: never,
         edge_side: 2,
         cost: 0.0,
@@ -2069,6 +2095,7 @@ fn search(
             for (j, &i) in ids.iter().enumerate() {
                 let note = &g.notes[i];
                 let id = identity(kind, note);
+                let snd = voice_of(kind, note, voices);
                 let prev = s
                     .recent
                     .iter()
@@ -2131,6 +2158,16 @@ fn search(
                         && double != Some(l)
                     {
                         cost += ANCHOR;
+                    }
+                    // A keyboard chart: a sound back on its lane, not
+                    // another's (hand-made charts with key sounds: 37% of
+                    // their eighth jacks are of another sound).
+                    if keys && gap >= shortest && gap <= ANCHOR_MS as f64 {
+                        cost += if s.snd[l] == snd {
+                            -SAME_SOUND
+                        } else {
+                            OTHER_SOUND
+                        };
                     }
                     if let Some(t) = target {
                         cost += prefer * (l as f64 - t).abs();
@@ -2341,6 +2378,7 @@ fn search(
                     t.held[lane as usize] = g.ms + hold;
                 }
                 t.load[lane as usize] += 1.0;
+                t.snd[lane as usize] = voice_of(kind, &g.notes[i], voices);
                 let id = identity(kind, &g.notes[i]);
                 let stayed = s
                     .recent
