@@ -1863,14 +1863,14 @@ fn arrange_base(
         if let Some(lanes) = orig::arrange(&a, kind, jack, groups) {
             return lanes;
         }
-        if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
+        if let Some(lanes) = copy::arrange(&a, kind, jack, groups, sounds) {
             return lanes;
         }
         return pattern::arrange(&a, kind, jack, groups, None, sounds);
     }
     if a.copy {
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
-        if let Some(lanes) = copy::arrange(&a, kind, jack, groups) {
+        if let Some(lanes) = copy::arrange(&a, kind, jack, groups, sounds) {
             return lanes;
         }
         return pattern::arrange(&a, kind, jack, groups, None, sounds);

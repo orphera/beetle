@@ -49,6 +49,11 @@ const NOISE: f64 = 0.5;
 /// or sooner after a note of another sound (a jack hand-made charts keep
 /// for a sound played again): IIDX 8.7% of notes, `cp` without it 12.2%.
 const JACK8: f64 = 2.5;
+/// Keyboard charts: jacks of other voices weigh this (an instrument's pitch,
+/// `intent::voices`; hand-made charts with key sounds jack mostly one sound,
+/// and 6K copies had 73% of their eighth jacks of two: 2.5 to 10 took them
+/// from 59.3 to 47.1 a thousand notes).
+const JACK8_KEYS: f64 = 10.0;
 /// 4K keyboard charts: hits on a lane an eighth or less one after another
 /// make an anchor; past this many in a row, each hit of another sound counts
 /// against a piece this much. Copies had 1.4 times the anchors of DJMAX 4B
@@ -780,6 +785,11 @@ struct Lay<'a> {
     key: [u32; MAX_LANES],
     /// Each lane's hits in a row, each an eighth or less after the last.
     run: [u8; MAX_LANES],
+    /// Each lane's last voice (`voice`), for jacks.
+    vkey: [u32; MAX_LANES],
+    /// Keyboard charts: each key sound's voice (`intent::voices`), when the
+    /// key sounds were measured.
+    vox: HashMap<u16, u32>,
     rng: SplitMix64,
     kind: Source,
     /// The last two groups laid, oldest first: where (`place_at`) and lanes.
@@ -872,22 +882,41 @@ impl Lay<'_> {
         sum
     }
 
+    /// A note's voice for jacks: on a keyboard chart with measured key
+    /// sounds its instrument and pitch (a sliced line is one sound), else
+    /// its sound.
+    fn voice(&self, n: &crate::Note) -> u32 {
+        self.vox
+            .get(&n.key)
+            .map_or(sound(self.kind, n), |&v| 0x8000_0000 | v)
+    }
+
     /// How many lanes `masks` hits again an eighth or sooner after another
-    /// sound.
+    /// voice.
     fn jacks8(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> usize {
-        let (mut at, mut key) = (self.at, self.key);
+        let (mut at, mut key) = (self.at, self.vkey);
         let mut count = 0;
         for (&gi, &m) in gs.iter().zip(masks) {
             let g = &groups[gi];
             let t = place_at(g);
             for (i, l) in self.place(g, m) {
-                let (l, k) = (l as usize, sound(self.kind, &g.notes[i]));
+                let (l, k) = (l as usize, self.voice(&g.notes[i]));
                 count += (t - at[l] <= EIGHTH && key[l] != k) as usize;
                 at[l] = t;
                 key[l] = k;
             }
         }
         count
+    }
+
+    /// `jacks8` as a score, against a piece.
+    fn jack_score(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
+        let w = if matches!(self.kind, Source::Keys { .. }) {
+            JACK8_KEYS
+        } else {
+            JACK8
+        };
+        -w * self.jacks8(groups, gs, masks) as f64
     }
 
     /// 4K keyboard charts: hits `masks` lays that go on to an anchor (more
@@ -1015,6 +1044,7 @@ impl Lay<'_> {
                 };
                 self.at[l as usize] = place_at(g);
                 self.key[l as usize] = sound(self.kind, &g.notes[i]);
+                self.vkey[l as usize] = self.voice(&g.notes[i]);
                 let hold = g.notes[i].hold_ms;
                 if hold > 0 {
                     self.held[l as usize] = g.ms + hold as i64 + 1;
@@ -1131,7 +1161,7 @@ impl Lay<'_> {
                 if keys {
                     score += MOTION * self.motion(groups, gs, &masks);
                 }
-                score -= JACK8 * self.jacks8(groups, gs, &masks) as f64;
+                score += self.jack_score(groups, gs, &masks);
                 score -= ANCHOR * self.anchors(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
                 if !off("voice") {
@@ -1170,7 +1200,7 @@ impl Lay<'_> {
                 continue;
             }
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
-                - JACK8 * self.jacks8(groups, &[gi], &[m]) as f64
+                + self.jack_score(groups, &[gi], &[m])
                 - ANCHOR * self.anchors(groups, &[gi], &[m]) as f64
                 + if off("voice") {
                     0.0
@@ -1232,14 +1262,15 @@ pub(crate) fn arrange(
     kind: Source,
     jack_ms: f64,
     groups: &[Group],
+    sounds: Option<&crate::Sounds>,
 ) -> Option<Vec<Vec<Option<u8>>>> {
-    run(a, kind, jack_ms, groups, &mut Stats::default())
+    run(a, kind, jack_ms, groups, sounds, &mut Stats::default())
 }
 
 /// How `arrange` lays `groups` out, for measuring.
 pub fn stats(a: &Arrange, kind: Source, jack_ms: f64, groups: &[Group]) -> Option<Stats> {
     let mut st = Stats::default();
-    run(a, kind, jack_ms, groups, &mut st)?;
+    run(a, kind, jack_ms, groups, None, &mut st)?;
     Some(st)
 }
 
@@ -1248,6 +1279,7 @@ fn run(
     kind: Source,
     jack_ms: f64,
     groups: &[Group],
+    sounds: Option<&crate::Sounds>,
     st: &mut Stats,
 ) -> Option<Vec<Vec<Option<u8>>>> {
     let lib = library()?;
@@ -1266,6 +1298,11 @@ fn run(
         at: [i64::MIN / 4; MAX_LANES],
         key: [0; MAX_LANES],
         run: [0; MAX_LANES],
+        vkey: [0; MAX_LANES],
+        vox: match (kind, sounds) {
+            (Source::Keys { .. }, Some(s)) => crate::intent::voices(s),
+            _ => HashMap::new(),
+        },
         rng: SplitMix64::new(a.seed ^ 0x636f_7079),
         kind,
         hist: [(0, 0); 2],
@@ -1386,7 +1423,7 @@ mod tests {
             .map(|&s| group(3, s, &[5]))
             .collect();
         let _ = install(lib);
-        let out = arrange(&a, Source::Keys { lanes: 8 }, 100.0, &gs).unwrap();
+        let out = arrange(&a, Source::Keys { lanes: 8 }, 100.0, &gs, None).unwrap();
         assert_eq!(
             out,
             vec![vec![Some(0)], vec![Some(1)], vec![Some(2)], vec![Some(3)]]
