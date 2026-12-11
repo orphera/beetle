@@ -837,6 +837,9 @@ const MIX_GAP_MS: i64 = 600;
 const MIX_STEP_MS: i64 = 50;
 /// A note left off the lanes because long notes hold them.
 const DROP: f64 = 400.0;
+/// Keyboard charts: a jack this quick (about a 24th at 150 BPM) is one a
+/// group may leave a note to play by itself to stay off.
+const QUICK_JACK_MS: i64 = 70;
 /// 8K: an outer lane and the three keys beside it, as lane masks.
 const SIDES: [u16; 2] = [0x0f, 0xf0];
 /// Placements kept at each group.
@@ -2212,7 +2215,13 @@ fn search(
             while fit > 0 && !sets[fit].iter().any(|(mask, _)| free(*mask)) {
                 fit -= 1;
             }
-            for (mask, lanes) in &sets[fit] {
+            // A keyboard chart's group may leave one note to play by itself
+            // where too few lanes are free of a jack for all its notes (a 4K
+            // chord of four right after a fast roll, Cross Galaxy 77).
+            let quick_lanes = (0..n).filter(|&l| g.ms - s.last[l] < QUICK_JACK_MS).count();
+            let short = keys && fit >= 1 && quick_lanes + k > n;
+            let fits = if short { fit - 1..=fit } else { fit..=fit };
+            for (fit, (mask, lanes)) in fits.flat_map(|f| sets[f].iter().map(move |x| (f, x))) {
                 if !free(*mask) {
                     continue;
                 }

@@ -59,6 +59,9 @@ const JACK8_KEYS: f64 = 10.0;
 /// chords a thousand notes, hand-made 6B as dense about 5.5; 10 took them
 /// to 12.3 and more did no better, the rest being chords of five or six).
 const FULL_HAND: f64 = 10.0;
+/// Keyboard charts: a lane hit this recently (about a 24th at 150 BPM) is
+/// not jacked even where no piece fits.
+const QUICK_JACK_MS: i64 = 70;
 /// 4K keyboard charts: hits on a lane an eighth or less one after another
 /// make an anchor; past this many in a row, each hit of another sound counts
 /// against a piece this much. Copies had 1.4 times the anchors of DJMAX 4B
@@ -1244,8 +1247,13 @@ impl Lay<'_> {
         let mask = match best {
             Some((_, m)) => m,
             None => {
+                // A keyboard chart leaves a note to play by itself rather than
+                // jack a lane hit a moment before (a 4K chord of four right
+                // after a fast roll, Cross Galaxy 77).
+                let keys = matches!(self.kind, Source::Keys { .. });
                 let mut free: Vec<(i64, u8)> = (0..self.n as u8)
                     .filter(|&l| g.ms >= self.held[l as usize])
+                    .filter(|&l| !keys || g.ms - self.last[l as usize] >= QUICK_JACK_MS)
                     .map(|l| (self.last[l as usize], l))
                     .collect();
                 free.sort_unstable();
