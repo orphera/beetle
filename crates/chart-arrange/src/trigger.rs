@@ -507,10 +507,51 @@ pub fn plan(kind: Source, groups: &[Group], both: bool) -> Vec<Vec<Option<u8>>> 
     let phrases = voices(kind, groups);
     let mut fixed: Vec<Vec<Option<u8>>> =
         groups.iter().map(|g| vec![None; g.notes.len()]).collect();
+    let keys = matches!(kind, Source::Keys { .. });
+    let mut accents = Vec::new();
     walk(kind, groups, &phrases, both, |gi, k, side, trill| {
-        plan_one(&groups[gi], &mut fixed[gi], k, side, trill)
+        plan_one(&groups[gi], &mut fixed[gi], k, side, trill);
+        if keys && groups[gi].slot == 0 && !matches!(trill, Some((Style::Both(_), _))) {
+            accents.push((gi, other(side)));
+        }
     });
+    if keys {
+        unjack_accents(groups, &mut fixed, &accents);
+    }
     fixed
+}
+
+/// A keyboard chart's bar-start accents (`plan_one`: the voice's partner on
+/// the other trigger) where that trigger plays another sound an eighth or
+/// less before or after go back to the main lanes: the accent made jacks of
+/// two sounds on the triggers, 31.8 a thousand notes on IIDX `pat` against
+/// 10.9 on the originals' own scratch (2026-12-11).
+fn unjack_accents(groups: &[Group], fixed: &mut [Vec<Option<u8>>], accents: &[(usize, u8)]) {
+    // Each trigger's hits: when, and the sound.
+    let hits = |fixed: &[Vec<Option<u8>>], side: u8| -> Vec<(usize, f64, u16)> {
+        let mut out = Vec::new();
+        for (gi, ls) in fixed.iter().enumerate() {
+            for (k, l) in ls.iter().enumerate() {
+                if *l == Some(side) {
+                    out.push((gi, beats(&groups[gi]), groups[gi].notes[k].key));
+                }
+            }
+        }
+        out
+    };
+    let by_side = [hits(fixed, LEFT), hits(fixed, RIGHT)];
+    for &(gi, side) in accents {
+        let Some(q) = fixed[gi].iter().position(|&l| l == Some(side)) else {
+            continue;
+        };
+        let (t, key) = (beats(&groups[gi]), groups[gi].notes[q].key);
+        let near = by_side[(side == RIGHT) as usize]
+            .iter()
+            .any(|&(g, b, k)| g != gi && (b - t).abs() <= TRILL_BEATS + 1e-6 && k != key);
+        if near {
+            fixed[gi][q] = None;
+        }
+    }
 }
 
 /// The notes each group `plan` with `both` puts on both triggers wants (two
