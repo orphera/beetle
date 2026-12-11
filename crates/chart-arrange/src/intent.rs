@@ -85,6 +85,8 @@ const FEW: usize = 6;
 const STREAM_MIN: usize = 4;
 /// Lanes a time holds at most with a fill on it (rule 9).
 const FILL_KEYS: u32 = 3;
+/// Bars an instrument answers from one side.
+const PHRASE: u32 = 4;
 /// Slots of an eighth.
 const SLOT8: u16 = BAR_SLOTS / 8;
 
@@ -645,21 +647,51 @@ fn want_triggers(ns: &mut [N]) {
             ns[k].want = side;
         }
     }
-    // A bar's first half answers on the left, its second on the right: so a
-    // bar that comes back answers the same way (rule 6).
-    let mut half: Option<(u32, bool)> = None;
-    let mut g = LT;
-    let mut last_t = f64::NEG_INFINITY;
-    for n in ns.iter_mut().filter(|n| n.role == Role::Answer) {
-        let second = n.slot >= BAR_SLOTS / 2;
-        if half != Some((n.bar, second)) {
-            half = Some((n.bar, second));
-            g = if second { RT } else { LT };
-        } else if n.t - last_t > EPS && n.t - last_t < EIGHTH - EPS {
-            g = flip(g);
+    // Each instrument answers from one side for a phrase of `PHRASE` bars:
+    // the one answering most from the phrase's side (left, then right the
+    // next phrase), the next from the other, and so on. A sound that goes
+    // to and fro by the half bar is heard as random (AXION's snare on two
+    // and four, play-test 2026-12-11). Answers an eighth apart turn.
+    let first_bar = ns[0].bar;
+    let phrase = |n: &N| (n.bar - first_bar) / PHRASE;
+    let mut start = 0;
+    while start < ns.len() {
+        let p = phrase(&ns[start]);
+        let end = start + ns[start..].iter().take_while(|n| phrase(n) == p).count();
+        let mut count: Vec<(u16, usize, usize)> = Vec::new();
+        for (k, n) in ns[start..end].iter().enumerate() {
+            if n.role != Role::Answer {
+                continue;
+            }
+            match count.iter_mut().find(|c| c.0 == n.inst) {
+                Some(c) => c.1 += 1,
+                None => count.push((n.inst, 1, k)),
+            }
         }
-        last_t = n.t;
-        n.want = g;
+        count.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
+        let base = if p % 2 == 0 { LT } else { RT };
+        let side_of = |inst: u16| {
+            let i = count.iter().position(|c| c.0 == inst).unwrap_or(0);
+            if i % 2 == 0 {
+                base
+            } else {
+                flip(base)
+            }
+        };
+        let mut last: Option<(f64, u8)> = None;
+        for n in ns[start..end].iter_mut().filter(|n| n.role == Role::Answer) {
+            let mut g = side_of(n.inst);
+            if let Some((t, s)) = last {
+                if (n.t - t).abs() < EPS {
+                    g = flip(s);
+                } else if n.t - t < EIGHTH - EPS && s == g {
+                    g = flip(g);
+                }
+            }
+            last = Some((n.t, g));
+            n.want = g;
+        }
+        start = end;
     }
 }
 
@@ -1120,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn low_stabs_between_a_melody_answer_side_by_half_bar() {
+    fn low_stabs_between_a_melody_answer_from_one_side() {
         // A melody on the eighths with a low C2 stab at 2/8 and 6/8.
         let s = SLOT8;
         let groups: Vec<Group> = (0..8u16)
@@ -1130,8 +1162,8 @@ mod tests {
             })
             .collect();
         let out = lay_out(&groups);
-        assert_eq!(out[2][0], Some(LT), "{out:?}");
-        assert_eq!(out[6][0], Some(RT), "{out:?}");
+        assert!(out[2][0] == Some(LT) || out[2][0] == Some(RT), "{out:?}");
+        assert_eq!(out[2][0], out[6][0], "{out:?}");
         assert!(out[0][0].is_some_and(|l| (1..=6).contains(&l)));
     }
 
@@ -1223,10 +1255,19 @@ mod tests {
                 .map(|&(e, k)| group(b, e * SLOT8, &[(k, 1)]))
                 .collect()
         };
+        // Bars of the same place in their phrase: all the same. Bars of the
+        // next phrase: the keys the same, the answer from the other side.
         let mut groups = bar(4);
         groups.extend(bar(9));
+        groups.extend(bar(12));
         let out = lay_out(&groups);
-        assert_eq!(out[..5], out[5..]);
+        assert_eq!(out[..5], out[10..]);
+        for k in [0, 1, 2, 4] {
+            assert_eq!(out[k], out[5 + k]);
+        }
+        assert!(out[3][0] == Some(LT) || out[3][0] == Some(RT), "{out:?}");
+        assert!(out[8][0] == Some(LT) || out[8][0] == Some(RT), "{out:?}");
+        assert_ne!(out[3], out[8]);
     }
 
     #[test]

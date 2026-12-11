@@ -21,6 +21,8 @@
 //! - `GFDM=<disc image>` checks GFDM charts arranged by the disc plugin
 //!   (`gfdm`).
 //! - `src` (8 lanes) is the original's own lanes, scratch and seven keys.
+//! - `DUMP_WAV=1` adds the original's key sounds to `DUMP`.
+//! - `SOUNDS=0K,0L` prints those key sounds as measured.
 //! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only;
 //!   `DUMP=34-36` prints those bars note by note, the original beside each
 //!   arrangement.
@@ -452,8 +454,23 @@ fn dump(from: u32, to: u32, original: Option<&[P]>, laid: &[(String, Vec<P>)]) {
             .iter()
             .map(|ps| row(ps, beat, lane_count(), &|_| 'x'))
             .collect();
-        println!("  {bar:>3} {beat:>6.2}  {o}  {}", a.join(" "));
+        // `DUMP_WAV=1`: the original's key sounds at the end, base 36.
+        let wavs: String = if std::env::var("DUMP_WAV").is_ok() {
+            orig.iter()
+                .filter(|p| (p.beat - beat).abs() < EPS)
+                .map(|p| format!(" {}", base36(p.wav)))
+                .collect()
+        } else {
+            String::new()
+        };
+        println!("  {bar:>3} {beat:>6.2}  {o}  {}{wavs}", a.join(" "));
     }
+}
+
+/// A key sound's id as the chart writes it.
+fn base36(v: u16) -> String {
+    let d = |x: u16| char::from_digit(x as u32, 36).unwrap().to_ascii_uppercase();
+    format!("{}{}", d(v / 36 % 36), d(v % 36))
 }
 
 /// The sums over the charts, by preset, and how to print.
@@ -605,6 +622,15 @@ fn bms_file(report: &mut Report, path: &Path) {
     let dir = path.parent().unwrap_or(Path::new("."));
     let (bank, _) = SampleBank::load_chart_soundbank(&chart, dir);
     let sounds = arrange_chart::measure_sounds(&chart, &bank);
+    // `SOUNDS=0K,0L`: those key sounds as measured (loudness, brightness,
+    // low share, length, pitch, clarity).
+    if let Ok(ids) = std::env::var("SOUNDS") {
+        for id in ids.split(',') {
+            if let Ok(k) = u16::from_str_radix(id.trim(), 36) {
+                println!("sound {id}: {:?}", sounds.get(&k));
+            }
+        }
+    }
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
