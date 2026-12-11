@@ -124,7 +124,7 @@ XDRV, Mania Archetype). 사람 채보의 값은 목표가 아니라 터무니없
 | 8K 복사·자동·의도 > 8K 패턴 (Poppin' Shower) | 평가지 2026-12-11: 18·16·16 대 6 |
 
 평이 아직 적어서 이 검사는 약합니다. 플레이 평가지가 쌓이면 표를 늘립니다. 첫 평가지는
-[2026-12-11-arrange-playtest.md](2026-12-11-arrange-playtest.md)입니다.
+[2026-12-11-arrange-playtest.md](2026-12-11-arrange-playtest.md)입니다. 고친 뒤의 두 번째 평가지는 [2026-12-11-arrange-playtest-2.md](2026-12-11-arrange-playtest-2.md)입니다.
 
 ### 결함 검사의 검증 (8K, 2026-12-10)
 
