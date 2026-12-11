@@ -49,30 +49,6 @@ pub enum OptionId {
     StartMeasure,
     ArrangeLanes,
     ArrangePreset,
-    ArrangeAdvanced,
-    ArrangePitch,
-    ArrangeHome,
-    ArrangeStick,
-    ArrangeTrill,
-    ArrangeBal,
-    ArrangeHand,
-    ArrangeRun,
-    ArrangeVary,
-    ArrangeEdge,
-    ArrangeSplit,
-    ArrangeJj,
-    ArrangeFig,
-    ArrangeMotif,
-    ArrangeAcc,
-    ArrangeEven,
-    ArrangeFlip,
-    ArrangeLn,
-    ArrangeTrig,
-    ArrangeJack,
-    ArrangeThin,
-    ArrangeMix,
-    ArrangeNoise,
-    ArrangeSeed,
     // Settings screen.
     Language,
     SongFolders,
@@ -189,126 +165,6 @@ fn build_play_options() -> Vec<OptionDesc> {
             strings::ROW_ARRANGE_PRESET(),
             strings::HELP_ARRANGE_PRESET(),
         ),
-        arrange_row(
-            OptionId::ArrangeAdvanced,
-            strings::ROW_ARRANGE_ADVANCED(),
-            strings::HELP_ARRANGE_ADVANCED(),
-        ),
-        arrange_row(
-            OptionId::ArrangePitch,
-            strings::ROW_ARRANGE_PITCH(),
-            strings::HELP_ARRANGE_PITCH(),
-        ),
-        arrange_row(
-            OptionId::ArrangeHome,
-            strings::ROW_ARRANGE_HOME(),
-            strings::HELP_ARRANGE_HOME(),
-        ),
-        arrange_row(
-            OptionId::ArrangeStick,
-            strings::ROW_ARRANGE_STICK(),
-            strings::HELP_ARRANGE_STICK(),
-        ),
-        arrange_row(
-            OptionId::ArrangeTrill,
-            strings::ROW_ARRANGE_TRILL(),
-            strings::HELP_ARRANGE_TRILL(),
-        ),
-        arrange_row(
-            OptionId::ArrangeBal,
-            strings::ROW_ARRANGE_BAL(),
-            strings::HELP_ARRANGE_BAL(),
-        ),
-        arrange_row(
-            OptionId::ArrangeHand,
-            strings::ROW_ARRANGE_HAND(),
-            strings::HELP_ARRANGE_HAND(),
-        ),
-        arrange_row(
-            OptionId::ArrangeRun,
-            strings::ROW_ARRANGE_RUN(),
-            strings::HELP_ARRANGE_RUN(),
-        ),
-        arrange_row(
-            OptionId::ArrangeVary,
-            strings::ROW_ARRANGE_VARY(),
-            strings::HELP_ARRANGE_VARY(),
-        ),
-        arrange_row(
-            OptionId::ArrangeEdge,
-            strings::ROW_ARRANGE_EDGE(),
-            strings::HELP_ARRANGE_EDGE(),
-        ),
-        arrange_row(
-            OptionId::ArrangeSplit,
-            strings::ROW_ARRANGE_SPLIT(),
-            strings::HELP_ARRANGE_SPLIT(),
-        ),
-        arrange_row(
-            OptionId::ArrangeJj,
-            strings::ROW_ARRANGE_JJ(),
-            strings::HELP_ARRANGE_JJ(),
-        ),
-        arrange_row(
-            OptionId::ArrangeFig,
-            strings::ROW_ARRANGE_FIG(),
-            strings::HELP_ARRANGE_FIG(),
-        ),
-        arrange_row(
-            OptionId::ArrangeMotif,
-            strings::ROW_ARRANGE_MOTIF(),
-            strings::HELP_ARRANGE_MOTIF(),
-        ),
-        arrange_row(
-            OptionId::ArrangeAcc,
-            strings::ROW_ARRANGE_ACC(),
-            strings::HELP_ARRANGE_ACC(),
-        ),
-        arrange_row(
-            OptionId::ArrangeEven,
-            strings::ROW_ARRANGE_EVEN(),
-            strings::HELP_ARRANGE_EVEN(),
-        ),
-        arrange_row(
-            OptionId::ArrangeFlip,
-            strings::ROW_ARRANGE_FLIP(),
-            strings::HELP_ARRANGE_FLIP(),
-        ),
-        arrange_row(
-            OptionId::ArrangeLn,
-            strings::ROW_ARRANGE_LN(),
-            strings::HELP_ARRANGE_LN(),
-        ),
-        arrange_row(
-            OptionId::ArrangeTrig,
-            strings::ROW_ARRANGE_TRIG(),
-            strings::HELP_ARRANGE_TRIG(),
-        ),
-        arrange_row(
-            OptionId::ArrangeJack,
-            strings::ROW_ARRANGE_JACK(),
-            strings::HELP_ARRANGE_JACK(),
-        ),
-        arrange_row(
-            OptionId::ArrangeThin,
-            strings::ROW_ARRANGE_THIN(),
-            strings::HELP_ARRANGE_THIN(),
-        ),
-        arrange_row(
-            OptionId::ArrangeMix,
-            strings::ROW_ARRANGE_MIX(),
-            strings::HELP_ARRANGE_MIX(),
-        ),
-        arrange_row(
-            OptionId::ArrangeNoise,
-            strings::ROW_ARRANGE_NOISE(),
-            strings::HELP_ARRANGE_NOISE(),
-        ),
-        arrange_row(
-            OptionId::ArrangeSeed,
-            strings::ROW_ARRANGE_SEED(),
-            strings::HELP_ARRANGE_SEED(),
-        ),
     ]
 }
 
@@ -338,65 +194,12 @@ pub fn help(gfdm: &crate::arrange::ArrangeSetting, desc: &OptionDesc) -> &'stati
     }
     match gfdm.preset {
         PresetChoice::Auto => strings::HELP_ARRANGE_PRESET(),
-        PresetChoice::Named(Preset::Flow) => strings::HELP_ARRANGE_PRESET_FLOW(),
-        PresetChoice::Named(Preset::Alternate) => strings::HELP_ARRANGE_PRESET_ALT(),
-        PresetChoice::Named(Preset::Easy) => strings::HELP_ARRANGE_PRESET_EASY(),
-        PresetChoice::Named(Preset::Session) => strings::HELP_ARRANGE_PRESET_SESSION(),
-        PresetChoice::Named(Preset::Song) => strings::HELP_ARRANGE_PRESET_SONG(),
-        PresetChoice::Named(Preset::Neural) => strings::HELP_ARRANGE_PRESET_NN(),
-        PresetChoice::Named(Preset::NeuralRule) => strings::HELP_ARRANGE_PRESET_NNR(),
-        PresetChoice::Named(Preset::Pattern) => strings::HELP_ARRANGE_PRESET_PAT(),
         PresetChoice::Named(Preset::Copy) => strings::HELP_ARRANGE_PRESET_CP(),
         PresetChoice::Named(Preset::Original) => strings::HELP_ARRANGE_PRESET_ORIG(),
         PresetChoice::Named(Preset::Intent) => strings::HELP_ARRANGE_PRESET_INT(),
-        PresetChoice::Custom => strings::HELP_ARRANGE_PRESET_CUSTOM(),
+        // Not offered (`PresetChoice::ORDER`): `auto` lays as it.
+        PresetChoice::Named(Preset::Flow) => strings::HELP_ARRANGE_PRESET(),
     }
-}
-
-/// A GFDM arrangement feature row: shown only with the advanced rows open.
-fn arrange_feature(id: OptionId) -> bool {
-    matches!(
-        id,
-        OptionId::ArrangePitch
-            | OptionId::ArrangeHome
-            | OptionId::ArrangeStick
-            | OptionId::ArrangeTrill
-            | OptionId::ArrangeBal
-            | OptionId::ArrangeHand
-            | OptionId::ArrangeRun
-            | OptionId::ArrangeVary
-            | OptionId::ArrangeEdge
-            | OptionId::ArrangeSplit
-            | OptionId::ArrangeJj
-            | OptionId::ArrangeFig
-            | OptionId::ArrangeMotif
-            | OptionId::ArrangeAcc
-            | OptionId::ArrangeEven
-            | OptionId::ArrangeFlip
-            | OptionId::ArrangeLn
-            | OptionId::ArrangeTrig
-            | OptionId::ArrangeJack
-            | OptionId::ArrangeThin
-            | OptionId::ArrangeMix
-            | OptionId::ArrangeNoise
-            | OptionId::ArrangeSeed
-    )
-}
-
-/// The rows the play options panel shows: all of `play_options`, or without
-/// the GFDM arrangement feature rows while they are folded away.
-pub fn play_rows(advanced: bool) -> &'static [OptionDesc] {
-    if advanced {
-        return play_options();
-    }
-    static CELLS: [OnceLock<Vec<OptionDesc>>; 3] =
-        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    per_lang(&CELLS, || {
-        build_play_options()
-            .into_iter()
-            .filter(|d| !arrange_feature(d.id))
-            .collect()
-    })
 }
 
 /// The Settings screen, in table order. Each group is a page of its own,
@@ -823,7 +626,7 @@ pub fn value(state: &AppState, id: OptionId) -> String {
         OptionId::ArrangeLanes => {
             let g = &state.arrange;
             if g.on {
-                format!("{}K", g.arrange.lanes)
+                format!("{}K", g.lanes)
             } else {
                 strings::VALUE_OFF().to_string()
             }
@@ -832,57 +635,15 @@ pub fn value(state: &AppState, id: OptionId) -> String {
             use crate::arrange::PresetChoice;
             use chart_arrange::Preset;
             match state.arrange.preset {
-                PresetChoice::Auto => strings::VALUE_ARRANGE_AUTO(),
-                PresetChoice::Named(Preset::Flow) => strings::VALUE_ARRANGE_FLOW(),
-                PresetChoice::Named(Preset::Alternate) => strings::VALUE_ARRANGE_ALT(),
-                PresetChoice::Named(Preset::Easy) => strings::VALUE_ARRANGE_EASY(),
-                PresetChoice::Named(Preset::Session) => strings::VALUE_ARRANGE_SESSION(),
-                PresetChoice::Named(Preset::Song) => strings::VALUE_ARRANGE_SONG(),
-                PresetChoice::Named(Preset::Neural) => strings::VALUE_ARRANGE_NN(),
-                PresetChoice::Named(Preset::NeuralRule) => strings::VALUE_ARRANGE_NNR(),
-                PresetChoice::Named(Preset::Pattern) => strings::VALUE_ARRANGE_PAT(),
+                PresetChoice::Auto | PresetChoice::Named(Preset::Flow) => {
+                    strings::VALUE_ARRANGE_AUTO()
+                }
                 PresetChoice::Named(Preset::Copy) => strings::VALUE_ARRANGE_CP(),
                 PresetChoice::Named(Preset::Original) => strings::VALUE_ARRANGE_ORIG(),
                 PresetChoice::Named(Preset::Intent) => strings::VALUE_ARRANGE_INT(),
-                PresetChoice::Custom => strings::VALUE_ARRANGE_CUSTOM(),
             }
             .to_string()
         }
-        OptionId::ArrangeAdvanced => if state.arrange.advanced {
-            strings::VALUE_UNFOLDED()
-        } else {
-            strings::VALUE_FOLDED()
-        }
-        .to_string(),
-        OptionId::ArrangeLn => on_off(state.arrange.shown().ln).to_string(),
-        OptionId::ArrangePitch => on_off(state.arrange.shown().pitch).to_string(),
-        OptionId::ArrangeHome => on_off(state.arrange.shown().home).to_string(),
-        OptionId::ArrangeStick => on_off(state.arrange.shown().stick).to_string(),
-        OptionId::ArrangeTrill => on_off(state.arrange.shown().trill).to_string(),
-        OptionId::ArrangeBal => on_off(state.arrange.shown().bal).to_string(),
-        OptionId::ArrangeHand => on_off(state.arrange.shown().hand).to_string(),
-        OptionId::ArrangeVary => on_off(state.arrange.shown().vary).to_string(),
-        OptionId::ArrangeEdge => on_off(state.arrange.shown().edge).to_string(),
-        OptionId::ArrangeRun => state.arrange.shown().run.max(1).to_string(),
-        OptionId::ArrangeSplit => on_off(state.arrange.shown().split).to_string(),
-        OptionId::ArrangeJj => on_off(state.arrange.shown().jj).to_string(),
-        OptionId::ArrangeFig => on_off(state.arrange.shown().fig).to_string(),
-        OptionId::ArrangeMotif => on_off(state.arrange.shown().motif).to_string(),
-        OptionId::ArrangeAcc => on_off(state.arrange.shown().acc).to_string(),
-        OptionId::ArrangeEven => on_off(state.arrange.shown().even).to_string(),
-        OptionId::ArrangeFlip => on_off(state.arrange.shown().flip).to_string(),
-        OptionId::ArrangeTrig => on_off(state.arrange.shown().trig).to_string(),
-        OptionId::ArrangeJack => match state.arrange.shown().jack_ms {
-            Some(ms) => strings::fill(strings::VALUE_MS(), &[&ms.to_string()]),
-            None => strings::VALUE_BY_DIFFICULTY().to_string(),
-        },
-        OptionId::ArrangeThin => match state.arrange.shown().thin_ms {
-            Some(ms) => strings::fill(strings::VALUE_MS(), &[&ms.to_string()]),
-            None => strings::VALUE_OFF().to_string(),
-        },
-        OptionId::ArrangeMix => state.arrange.shown().mix.to_string(),
-        OptionId::ArrangeNoise => state.arrange.shown().noise.to_string(),
-        OptionId::ArrangeSeed => state.arrange.shown().seed.to_string(),
         OptionId::Language => language_label(strings::lang()).to_string(),
         OptionId::SongFolders => strings::fill(
             strings::VALUE_FOLDERS(),
@@ -954,10 +715,6 @@ pub fn value(state: &AppState, id: OptionId) -> String {
     }
 }
 
-fn flip(v: &mut bool) {
-    *v = !*v;
-}
-
 /// Changes the row's value one step (`forward`: the right arrow, or ENTER on
 /// a row without an activation). The caller saves the config.
 pub fn step(state: &mut AppState, id: OptionId, forward: bool) {
@@ -990,30 +747,6 @@ pub fn step(state: &mut AppState, id: OptionId, forward: bool) {
         OptionId::AutoPlay => state.is_auto_play = !state.is_auto_play,
         OptionId::ArrangeLanes => state.arrange.step_lanes(forward),
         OptionId::ArrangePreset => state.arrange.step_preset(forward),
-        OptionId::ArrangeLn => flip(&mut state.arrange.edit().ln),
-        OptionId::ArrangeAdvanced => flip(&mut state.arrange.advanced),
-        OptionId::ArrangePitch => flip(&mut state.arrange.edit().pitch),
-        OptionId::ArrangeHome => flip(&mut state.arrange.edit().home),
-        OptionId::ArrangeStick => flip(&mut state.arrange.edit().stick),
-        OptionId::ArrangeTrill => flip(&mut state.arrange.edit().trill),
-        OptionId::ArrangeBal => flip(&mut state.arrange.edit().bal),
-        OptionId::ArrangeHand => flip(&mut state.arrange.edit().hand),
-        OptionId::ArrangeVary => flip(&mut state.arrange.edit().vary),
-        OptionId::ArrangeEdge => flip(&mut state.arrange.edit().edge),
-        OptionId::ArrangeRun => state.arrange.step_run(forward),
-        OptionId::ArrangeSplit => flip(&mut state.arrange.edit().split),
-        OptionId::ArrangeJj => flip(&mut state.arrange.edit().jj),
-        OptionId::ArrangeFig => flip(&mut state.arrange.edit().fig),
-        OptionId::ArrangeMotif => flip(&mut state.arrange.edit().motif),
-        OptionId::ArrangeAcc => flip(&mut state.arrange.edit().acc),
-        OptionId::ArrangeEven => flip(&mut state.arrange.edit().even),
-        OptionId::ArrangeFlip => flip(&mut state.arrange.edit().flip),
-        OptionId::ArrangeTrig => flip(&mut state.arrange.edit().trig),
-        OptionId::ArrangeJack => state.arrange.step_jack(forward),
-        OptionId::ArrangeThin => state.arrange.step_thin(forward),
-        OptionId::ArrangeMix => state.arrange.step_mix(forward),
-        OptionId::ArrangeNoise => state.arrange.step_noise(forward),
-        OptionId::ArrangeSeed => state.arrange.step_seed(forward),
         OptionId::StartMeasure => {
             state.start_measure = start_measure_next(state.start_measure, forward);
         }
@@ -1439,28 +1172,6 @@ mod tests {
         assert_eq!(turntable_axis_next(Some(7), true), None);
         assert_eq!(turntable_axis_next(None, false), Some(7));
         assert_eq!(turntable_axis_next(Some(0), false), None);
-    }
-
-    #[test]
-    fn folded_play_rows_leave_out_only_the_arrange_feature_rows() {
-        let all = play_options();
-        let folded = play_rows(false);
-        assert_eq!(play_rows(true).len(), all.len());
-        let kept: Vec<OptionId> = all
-            .iter()
-            .map(|d| d.id)
-            .filter(|&id| !arrange_feature(id))
-            .collect();
-        assert_eq!(folded.iter().map(|d| d.id).collect::<Vec<_>>(), kept);
-        // The rows up to the fold keep their places, so the highlighted row
-        // stays on "advanced options" when it folds.
-        let fold = all
-            .iter()
-            .position(|d| d.id == OptionId::ArrangeAdvanced)
-            .unwrap();
-        assert_eq!(folded[fold].id, OptionId::ArrangeAdvanced);
-        assert_eq!(folded.len(), fold + 1);
-        assert_eq!(all.len() - folded.len(), 23);
     }
 
     #[test]

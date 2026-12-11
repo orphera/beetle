@@ -190,7 +190,7 @@ pub fn arrange_chart(
 
     // Notes at one time are one group.
     let mut groups: Vec<Group> = Vec::new();
-    let mut members: Vec<Vec<Option<usize>>> = Vec::new();
+    let mut members: Vec<Vec<usize>> = Vec::new();
     for it in &items {
         if groups.last().is_none_or(|g| g.ms != it.ms) {
             let n = &chart.notes[it.index];
@@ -210,84 +210,29 @@ pub fn arrange_chart(
             g.accent = 2;
         }
         g.notes.push(it.note);
-        m.push(Some(it.index));
+        m.push(it.index);
     }
 
     let kind = Source::Keys {
         lanes: source.len() as u8,
     };
-    // `dbl`: second notes with no sound join their groups (`None` members).
-    let added = chart_arrange::added_notes(a, kind, &groups);
-    for ((g, m), add) in groups.iter_mut().zip(&mut members).zip(added) {
-        for n in add {
-            g.notes.push(n);
-            m.push(None);
-        }
-    }
-    let (lanes, sides) = chart_arrange::arrange_with_sides_and_sounds(
-        a,
-        kind,
-        default_jack_ms(difficulty),
-        &groups,
-        sounds,
-    );
-    // Long triggers (`Side`): where each one's note lets go.
-    let mut side_end: Vec<Option<(u32, f64)>> = vec![None; chart.notes.len()];
-    for sd in &sides {
-        let (g, until) = (&groups[sd.group], &groups[sd.until]);
-        let ms = g.ms as f64 + (until.ms - g.ms) as f64 * sd.frac;
-        if let Some(i) = members[sd.group][sd.note] {
-            side_end[i] = Some(timing.time_to_beat(ms / 1000.0));
-        }
-    }
+    let lanes =
+        chart_arrange::arrange_with_sounds(a, kind, default_jack_ms(difficulty), &groups, sounds);
 
     // Each note's new lane; `None` plays by itself.
     let mut placed: Vec<Option<Lane>> = vec![None; chart.notes.len()];
-    // The second notes that got a lane: where (a note of their group) and
-    // on which lane.
-    let mut added: Vec<(usize, Lane)> = Vec::new();
     for (m, lanes) in members.iter().zip(&lanes) {
         for (&i, lane) in m.iter().zip(lanes) {
-            let lane = lane.and_then(|l| target.get(l as usize).copied());
-            match (i, lane) {
-                (Some(i), _) => placed[i] = lane,
-                (None, Some(lane)) => added.extend(m[0].map(|first| (first, lane))),
-                (None, None) => {}
-            }
+            placed[i] = lane.and_then(|l| target.get(l as usize).copied());
         }
     }
     let mut out = chart.clone();
     out.notes.clear();
-    for (first, lane) in added {
-        out.notes.push(NoteEvent {
-            lane,
-            note_type: NoteType::Tap,
-            wav_id: None,
-            ..chart.notes[first].clone()
-        });
-    }
     for (i, n) in chart.notes.iter().enumerate() {
         match n.note_type {
             NoteType::Landmine => {}
             NoteType::LongNoteEnd => {}
             NoteType::Tap | NoteType::LongNoteStart => match (placed[i], end_of[i]) {
-                (Some(lane), _) if side_end[i].is_some() => {
-                    let Some((measure, fraction)) = side_end[i] else {
-                        continue;
-                    };
-                    let start = NoteEvent {
-                        lane,
-                        note_type: NoteType::LongNoteStart,
-                        ..n.clone()
-                    };
-                    out.notes.push(NoteEvent {
-                        measure,
-                        fraction,
-                        note_type: NoteType::LongNoteEnd,
-                        ..start.clone()
-                    });
-                    out.notes.push(start);
-                }
                 (Some(lane), end) => {
                     out.notes.push(NoteEvent { lane, ..n.clone() });
                     if let Some(e) = end {
@@ -456,7 +401,7 @@ mod tests {
             .collect();
         let (mut hit, mut stray, mut others) = (0, 0, 0);
         for seed in 0..5 {
-            let a = Arrange::parse(&format!("8k+nn7+s{seed}")).unwrap();
+            let a = Arrange::parse(&format!("8k+orig+s{seed}")).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             for n in &out.notes {
                 let on_scratch = scratch.contains(&at(n));
@@ -469,8 +414,7 @@ mod tests {
                 }
             }
         }
-        // Each scratch takes an outer lane; nothing else does (but long
-        // triggers, which may start on any note).
+        // Each scratch takes an outer lane (`orig`); little else does.
         assert!(
             hit >= scratch.len() * 5 * 9 / 10,
             "{hit} of {}",
@@ -480,107 +424,13 @@ mod tests {
     }
 
     #[test]
-    fn dbl_adds_soundless_notes_beside_single_notes() {
-        // 16 bars of 7K quarter notes, one at a time.
-        let mut text = String::from("#BPM 150\n#WAV01 a.wav\n");
-        for bar in 1..=16 {
-            for (k, ch) in ["11", "12", "13", "14", "15", "18", "19"]
-                .iter()
-                .enumerate()
-            {
-                let cells: String = (0..4)
-                    .map(|i| if (i + bar) % 7 == k { "01" } else { "00" })
-                    .collect();
-                text += &format!("#{bar:03}{ch}:{cells}\n");
-            }
-        }
-        let chart = parse_bms(&text).unwrap();
-        let timing = TimingModel::from_chart(&chart);
-        let mode = chart.detect_play_mode();
-        let plain = Arrange::parse("8k+pat+tl+voc+s1").unwrap();
-        let dbl = Arrange::parse("8k+pat+tl+voc+dbl+s1").unwrap();
-        let before = arrange_chart(&chart, &timing, mode, Some(4), &plain, None).unwrap();
-        let after = arrange_chart(&chart, &timing, mode, Some(4), &dbl, None).unwrap();
-        assert_eq!(before.notes.len(), chart.notes.len());
-        let added: Vec<&NoteEvent> = after.notes.iter().filter(|n| n.wav_id.is_none()).collect();
-        assert!(added.len() >= 10, "{}", added.len());
-        assert_eq!(after.notes.len(), chart.notes.len() + added.len());
-        assert_eq!(after.total_notes_count, after.notes.len());
-        // Each beside a sounding note, on a lane of its own; the sounds are
-        // the chart's.
-        for n in &added {
-            assert_eq!(n.note_type, NoteType::Tap);
-            let at = |m: &&NoteEvent| m.measure == n.measure && m.fraction == n.fraction;
-            assert_eq!(after.notes.iter().filter(at).count(), 2);
-        }
-        assert_eq!(sounds(&after), sounds(&chart));
-    }
-
-    #[test]
-    fn an_8_key_neural_arrangement_makes_no_long_notes() {
-        // 32 bars of 7K eighths with a rest at the end of every other bar.
-        let mut text = String::from(
-            "#BPM 150
-#WAV01 a.wav
-",
-        );
-        for bar in 1..=32 {
-            for (k, ch) in ["11", "12", "13", "14", "15", "18", "19"]
-                .iter()
-                .enumerate()
-            {
-                let mut cells = String::new();
-                for i in 0..8 {
-                    let on = i % 7 == k && !(bar % 2 == 0 && i >= 5);
-                    cells += if on { "01" } else { "00" };
-                }
-                text += &format!(
-                    "#{bar:03}{ch}:{cells}
-"
-                );
-            }
-        }
-        let chart = parse_bms(&text).unwrap();
-        let timing = TimingModel::from_chart(&chart);
-        let mode = chart.detect_play_mode();
-        let lanes = arranged_mode(8).restricted_lanes().unwrap();
-        let outer = [lanes[0], lanes[7]];
-        let mut long = 0;
-        for seed in 0..10 {
-            let a = Arrange::parse(&format!("8k+nn7+s{seed}")).unwrap();
-            let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
-            assert_eq!(sounds(&out), sounds(&chart));
-            for &lane in lanes {
-                let mut held = false;
-                for n in out.notes.iter().filter(|n| n.lane == lane) {
-                    match n.note_type {
-                        NoteType::LongNoteStart => {
-                            assert!(!held && outer.contains(&lane));
-                            held = true;
-                            long += 1;
-                        }
-                        NoteType::LongNoteEnd => {
-                            assert!(held);
-                            held = false;
-                        }
-                        _ => assert!(!held, "a note under a long trigger"),
-                    }
-                }
-                assert!(!held);
-            }
-        }
-        // Its long triggers are off (B45).
-        assert_eq!(long, 0);
-    }
-
-    #[test]
     fn a_7_key_chart_arranges_onto_each_key_count() {
         let chart = parse_bms(CHART).unwrap();
         let timing = TimingModel::from_chart(&chart);
         let mode = chart.detect_play_mode();
         assert_eq!(mode, PlayMode::Keys7);
         let mut ids = Vec::new();
-        for key in ["4k+auto", "6k+auto", "8k+auto", "4k+bal+hand+d250"] {
+        for key in ["4k+auto", "6k+auto", "8k+auto", "4k+cp"] {
             let a = Arrange::parse(key).unwrap();
             let out = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             let target = arranged_mode(a.lanes);
@@ -621,9 +471,7 @@ mod tests {
                 }
                 assert!(!held, "{key}: a long note without an end");
             }
-            if a.thin_ms.is_none() {
-                assert_eq!(long, 2, "{key}: both long notes play");
-            }
+            assert_eq!(long, 2, "{key}: both long notes play");
             // The same chart and arrangement give the same chart and id.
             let again = arrange_chart(&chart, &timing, mode, Some(4), &a, None).unwrap();
             let id = arranged_id(ChartId::of_bytes(CHART.as_bytes()), &out);

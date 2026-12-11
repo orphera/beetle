@@ -15,34 +15,25 @@
 use std::sync::mpsc::{channel, Receiver};
 
 use beetle_core::{disc_address, PlayMode, SongAddress, SongMetadata};
-use chart_arrange::{Arrange, Preset, LANE_COUNTS, MAX_MIX, MAX_NOISE, MAX_RUN};
+use chart_arrange::{Arrange, Preset, LANE_COUNTS};
 use source_api::SourceReader;
 
-/// Which features an arranged chart gets.
+/// How an arranged chart is laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetChoice {
     /// Chosen for each chart (`chart_arrange::auto`).
     Auto,
     Named(Preset),
-    /// The features of `ArrangeSetting::arrange`, set row by row.
-    Custom,
 }
 
 impl PresetChoice {
-    pub const ORDER: [PresetChoice; 13] = [
+    /// What the preset row offers: the arrangements that played well or
+    /// mean something of their own (2026-12-11 play-test).
+    pub const ORDER: [PresetChoice; 4] = [
         PresetChoice::Auto,
-        PresetChoice::Named(Preset::Flow),
-        PresetChoice::Named(Preset::Alternate),
-        PresetChoice::Named(Preset::Easy),
-        PresetChoice::Named(Preset::Session),
-        PresetChoice::Named(Preset::Song),
-        PresetChoice::Named(Preset::Neural),
-        PresetChoice::Named(Preset::NeuralRule),
-        PresetChoice::Named(Preset::Pattern),
         PresetChoice::Named(Preset::Copy),
         PresetChoice::Named(Preset::Original),
         PresetChoice::Named(Preset::Intent),
-        PresetChoice::Custom,
     ];
 
     /// `config.dat`'s `arrange_preset` value.
@@ -50,7 +41,6 @@ impl PresetChoice {
         match self {
             PresetChoice::Auto => "auto",
             PresetChoice::Named(p) => p.name(),
-            PresetChoice::Custom => "custom",
         }
     }
 
@@ -59,16 +49,14 @@ impl PresetChoice {
     }
 }
 
-/// The option as chosen: whether it is on, the preset, and the arrangement
-/// (its lane count is the one to use when on; its features are the custom
-/// ones, and stay when another preset is chosen or the option is off).
+/// The option as chosen: whether it is on, the preset and the lane count
+/// (the one to use when on; it stays when the option is off).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrangeSetting {
     pub on: bool,
     pub preset: PresetChoice,
-    pub arrange: Arrange,
-    /// The feature rows show in the play options panel (not saved).
-    pub advanced: bool,
+    /// 4, 6 or 8.
+    pub lanes: u8,
 }
 
 impl Default for ArrangeSetting {
@@ -76,49 +64,28 @@ impl Default for ArrangeSetting {
         Self {
             on: false,
             preset: PresetChoice::Auto,
-            advanced: false,
-            arrange: Arrange {
-                lanes: 6,
-                pitch: true,
-                home: true,
-                stick: true,
-                bal: true,
-                hand: true,
-                vary: true,
-                edge: true,
-                ..Default::default()
-            },
+            lanes: 6,
         }
     }
 }
 
-/// Shortest same-lane gaps the row cycles through; `None` the difficulty's.
-pub const JACK_STEPS: [Option<u16>; 7] = [
-    None,
-    Some(100),
-    Some(125),
-    Some(150),
-    Some(180),
-    Some(220),
-    Some(250),
-];
-/// Thinning gaps the row cycles through; `None` keeps every note.
-pub const THIN_STEPS: [Option<u16>; 6] =
-    [None, Some(80), Some(100), Some(120), Some(150), Some(200)];
-/// The largest seed the row steps to.
-pub const MAX_SEED: u64 = 9999;
-
 impl ArrangeSetting {
-    /// `config.dat`'s `arrange` value: the arrangement (`6k+pitch+...`).
+    /// `config.dat`'s `arrange` value: the lane count (`6k`).
     pub fn config_value(&self) -> String {
-        self.arrange.key()
+        format!("{}k", self.lanes)
+    }
+
+    /// Reads `config_value` (and older values, `6k+pitch+...`).
+    pub fn parse_lanes(value: &str) -> Option<u8> {
+        let lanes: u8 = value.split('+').next()?.strip_suffix('k')?.parse().ok()?;
+        LANE_COUNTS.contains(&lanes).then_some(lanes)
     }
 
     /// The lane count row: off, 4K, 6K, 8K, wrapping.
     pub fn step_lanes(&mut self, forward: bool) {
         let mut order: Vec<Option<u8>> = vec![None];
         order.extend(LANE_COUNTS.iter().map(|&n| Some(n)));
-        let cur = self.on.then_some(self.arrange.lanes);
+        let cur = self.on.then_some(self.lanes);
         let i = order.iter().position(|&v| v == cur).unwrap_or(0);
         let n = order.len();
         let next = order[if forward {
@@ -129,109 +96,28 @@ impl ArrangeSetting {
         match next {
             Some(lanes) => {
                 self.on = true;
-                self.arrange.lanes = lanes;
+                self.lanes = lanes;
             }
             None => self.on = false,
         }
     }
 
     /// The arrangement a chart opens with: the preset's at the chosen lane
-    /// count, or the custom features.
+    /// count.
     pub fn effective(&self) -> Arrange {
-        let lanes = self.arrange.lanes;
         match self.preset {
             PresetChoice::Auto => Arrange {
-                lanes,
+                lanes: self.lanes,
                 auto: true,
                 ..Default::default()
             },
-            PresetChoice::Named(p) => p.arrange(lanes),
-            PresetChoice::Custom => self.arrange,
+            PresetChoice::Named(p) => p.arrange(self.lanes),
         }
-    }
-
-    /// The features the rows show: the preset's (for the automatic one, what
-    /// it starts from before it looks at the chart), or the custom ones.
-    pub fn shown(&self) -> Arrange {
-        match self.preset {
-            PresetChoice::Auto => Arrange {
-                ln: true,
-                ..Preset::Flow.arrange(self.arrange.lanes)
-            },
-            _ => self.effective(),
-        }
-    }
-
-    /// The custom features, to change one: a preset's features are copied
-    /// into them first and the choice becomes `Custom`.
-    pub fn edit(&mut self) -> &mut Arrange {
-        if self.preset != PresetChoice::Custom {
-            self.arrange = self.shown();
-            self.preset = PresetChoice::Custom;
-        }
-        &mut self.arrange
     }
 
     /// The preset row, wrapping.
     pub fn step_preset(&mut self, forward: bool) {
         self.preset = crate::options_table::cycle(&PresetChoice::ORDER, self.preset, forward);
-    }
-
-    pub fn step_jack(&mut self, forward: bool) {
-        let a = self.edit();
-        a.jack_ms = crate::options_table::cycle(&JACK_STEPS, a.jack_ms, forward);
-    }
-
-    /// The one-hand run row: 1 (plain `hand`) up to `MAX_RUN`, wrapping.
-    pub fn step_run(&mut self, forward: bool) {
-        let cur = self.shown().run.max(1);
-        let next = if forward {
-            if cur >= MAX_RUN {
-                1
-            } else {
-                cur + 1
-            }
-        } else if cur <= 1 {
-            MAX_RUN
-        } else {
-            cur - 1
-        };
-        self.edit().run = if next < 2 { 0 } else { next };
-    }
-
-    pub fn step_thin(&mut self, forward: bool) {
-        let a = self.edit();
-        a.thin_ms = crate::options_table::cycle(&THIN_STEPS, a.thin_ms, forward);
-    }
-
-    pub fn step_mix(&mut self, forward: bool) {
-        let a = self.edit();
-        let m = a.mix;
-        a.mix = if forward {
-            (m + 1).min(MAX_MIX)
-        } else {
-            m.saturating_sub(1)
-        };
-    }
-
-    pub fn step_noise(&mut self, forward: bool) {
-        let a = self.edit();
-        let r = a.noise;
-        a.noise = if forward {
-            (r + 1).min(MAX_NOISE)
-        } else {
-            r.saturating_sub(1)
-        };
-    }
-
-    pub fn step_seed(&mut self, forward: bool) {
-        let a = self.edit();
-        let s = a.seed;
-        a.seed = if forward {
-            (s + 1).min(MAX_SEED)
-        } else {
-            s.saturating_sub(1)
-        };
     }
 
     /// How `song`'s chart opens with the option, `None` when it opens as it
@@ -399,13 +285,13 @@ mod tests {
         let gf = song("disc:D:/x.iso::gfdm/404/gf3");
         assert_eq!(s.target_with(&gf, reader_for), None);
         s.on = true;
-        s.preset = PresetChoice::Custom;
+        s.preset = PresetChoice::Named(Preset::Copy);
         let want = format!("disc:D:/x.iso::gfdm/404/gf3@{}", s.effective().key());
         assert_eq!(
             s.target_with(&gf, reader_for),
             Some(Target::Address(want, PlayMode::Keys6))
         );
-        s.arrange.lanes = 4;
+        s.lanes = 4;
         let dm = song("disc:E:::gfdm/404/dm1");
         assert_eq!(
             s.target_with(&dm, reader_for),
@@ -425,7 +311,7 @@ mod tests {
             on: true,
             ..Default::default()
         };
-        s.arrange.lanes = 4;
+        s.lanes = 4;
         for path in [
             "disc:D:/x.iso::017/sp_normal",
             "disc:D:/x.other::gfdm/404/gf3",
@@ -451,30 +337,22 @@ mod tests {
     }
 
     #[test]
-    fn changing_a_feature_makes_the_preset_custom() {
+    fn the_preset_row_offers_four_and_names_round_trip() {
         let mut s = ArrangeSetting::default();
         assert_eq!(s.preset, PresetChoice::Auto);
-        // The rows show what the automatic preset starts from.
-        assert!(s.shown().split && s.shown().jj);
-        s.step_preset(true);
-        assert_eq!(s.preset, PresetChoice::Named(Preset::Flow));
-        s.step_thin(true);
-        assert_eq!(s.preset, PresetChoice::Custom);
-        // The custom features are the preset's with the one change.
-        assert_eq!(
-            s.arrange,
-            Arrange {
-                thin_ms: Some(80),
-                ..Preset::Flow.arrange(6)
-            }
-        );
-        // Another preset leaves the custom features as they are.
-        s.step_preset(true);
-        assert_eq!(s.preset, PresetChoice::Auto);
-        assert_eq!(s.arrange.thin_ms, Some(80));
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            s.step_preset(true);
+            seen.push(s.preset);
+        }
+        assert_eq!(seen[3], PresetChoice::Auto);
         for p in PresetChoice::ORDER {
             assert_eq!(PresetChoice::parse(p.name()), Some(p));
         }
+        assert_eq!(PresetChoice::parse("pat"), None);
+        assert_eq!(ArrangeSetting::parse_lanes("8k"), Some(8));
+        assert_eq!(ArrangeSetting::parse_lanes("4k+pitch+trill+r3"), Some(4));
+        assert_eq!(ArrangeSetting::parse_lanes("5k"), None);
     }
 
     #[test]
@@ -483,33 +361,10 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..4 {
             s.step_lanes(true);
-            seen.push(s.on.then_some(s.arrange.lanes));
+            seen.push(s.on.then_some(s.lanes));
         }
         assert_eq!(seen, vec![Some(4), Some(6), Some(8), None]);
         s.step_lanes(false);
-        assert_eq!((s.on, s.arrange.lanes), (true, 8));
-    }
-
-    #[test]
-    fn the_thin_and_mix_rows_step_within_their_range() {
-        let mut s = ArrangeSetting {
-            preset: PresetChoice::Custom,
-            ..Default::default()
-        };
-        s.step_thin(true);
-        assert_eq!(s.arrange.thin_ms, Some(80));
-        s.step_thin(false);
-        s.step_thin(false);
-        assert_eq!(s.arrange.thin_ms, Some(200));
-        s.step_mix(false);
-        assert_eq!(s.arrange.mix, 0);
-        for _ in 0..20 {
-            s.step_mix(true);
-        }
-        assert_eq!(s.arrange.mix, MAX_MIX);
-        assert_eq!(
-            s.config_value(),
-            "6k+pitch+home+stick+bal+hand+vary+edge+d200+mix9"
-        );
+        assert_eq!((s.on, s.lanes), (true, 8));
     }
 }

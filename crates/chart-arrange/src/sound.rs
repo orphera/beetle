@@ -8,6 +8,8 @@
 
 /// Measures of one sound: see `measure`.
 pub type Sound = [f32; 6];
+/// The measures of a chart's key sounds, by key.
+pub type Sounds = std::collections::HashMap<u16, Sound>;
 /// `Sound` index of the pitch, a MIDI note number (0 when it has none).
 pub const PITCH: usize = 4;
 /// `Sound` index of how clearly the sound has its pitch, 0..1.

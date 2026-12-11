@@ -10,8 +10,9 @@
 //!
 //! `cargo run --release -p beetle-app --example arrange_eval -- <chart>...`
 //!
-//! - `PRESETS=auto,flow,int` picks the arrangements (default: auto, flow, cp,
-//!   pat, nn, orig, int). Two more check the checks, both made from `flow`:
+//! - `PRESETS=auto,cp,int` picks the arrangements (default: auto, cp, orig,
+//!   int; `flow` is auto's rules as they are). Two more check the checks,
+//!   both made from `flow`:
 //!   `rand` lays each time's notes on random lanes, `mirror` mirrors bars at
 //!   random.
 //! - `PRESETS=chart` checks an 8K chart as it is (a hand-made one: the
@@ -21,6 +22,7 @@
 //! - `GFDM=<disc image>` checks GFDM charts arranged by the disc plugin
 //!   (`gfdm`).
 //! - `src` (8 lanes) is the original's own lanes, scratch and seven keys.
+//! - `HASH=1` prints a hash of each preset's laid notes for each chart.
 //! - `DUMP_WAV=1` adds the original's key sounds to `DUMP`.
 //! - `SOUNDS=0K,0L` prints those key sounds as measured.
 //! - `BARS=1` lists the bars of each defect; `QUIET=1` prints the sums only;
@@ -523,6 +525,17 @@ impl Report {
                 }
                 continue;
             };
+            // `HASH=1`: a hash of the laid notes, to see an arrangement is
+            // laid as before to the byte.
+            if std::env::var("HASH").is_ok() {
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                for p in &ps {
+                    for x in [p.beat.to_bits(), p.lane as u64, p.wav as u64] {
+                        h = (h ^ x).wrapping_mul(0x100_0000_01b3);
+                    }
+                }
+                println!("hash {preset} {title} {h:016x}");
+            }
             let f = check(&ps, sounds);
             let counts = NAMES.map(|n| f.defects.get(n).map_or(0, Vec::len));
             if self.dump.is_some() {
@@ -782,7 +795,7 @@ fn main() {
             Some((a.parse().ok()?, b.parse().ok()?))
         }),
         presets: std::env::var("PRESETS")
-            .unwrap_or_else(|_| "auto,flow,cp,pat,nn,orig,int".into())
+            .unwrap_or_else(|_| "auto,cp,orig,int".into())
             .split(',')
             .map(str::to_owned)
             .collect(),

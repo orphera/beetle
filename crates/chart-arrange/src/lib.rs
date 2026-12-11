@@ -12,17 +12,15 @@
 //! rule that can be switched on or off, plus a seed. The lanes come from a
 //! search over the notes in time order (a beam over the lowest cost
 //! placements); the costs are a lane hit again too soon, the part's liked
-//! lanes, lanes and hands used unevenly, and seeded noise. The same chart,
+//! lanes and lanes and hands used unevenly. The same chart,
 //! features and seed always give the same lanes.
 //!
 //! On eight lanes the two outer lanes are drawn as bars over the three keys
 //! beside them, so an outer lane never plays together with all three of its
 //! keys (`hides`): one of the four notes leaves the lanes.
 //!
-//! No sound is lost: a note taken off the lanes (thinned, or more at once
-//! than there are lanes) still plays, by itself. Notes of the other parts
-//! (which play by themselves in the original) can be brought onto the lanes
-//! (`mix`); their times and sounds are those of the other part's own chart.
+//! No sound is lost: a note taken off the lanes (more at once than there
+//! are lanes, or a jack too quick) still plays, by itself.
 //!
 //! The arrangement is written into chart keys as `@<N>k[+<feature>...]`:
 //!
@@ -32,7 +30,6 @@
 //! | `pitch` | guitar and bass: low notes to the left, high to the right, within a phrase. Without it, the frets spread over the lanes |
 //! | `home` | drums: each drum has its own lane (a table per lane count). Without it, no drum likes a lane |
 //! | `stick` | drums: a drum hit again quickly goes between its lane and the one next to it |
-//! | `trill` | a sound or drum hit again quickly goes to a lane next to the last one |
 //! | `bal` | lanes and hands used unevenly cost more |
 //! | `hand` | quick notes that stay on one hand cost more the longer they do: fast runs go between the hands |
 //! | `vary` | a bar that comes back as it was gets its lanes laid out differently (by the seed) |
@@ -43,24 +40,13 @@
 //! | `motif` | a bar that comes back is played with the same hands as the first time; the lanes may differ |
 //! | `acc` | guitar and bass: two notes together where the drums hit hard, one where nothing does |
 //! | `even` | guitar and bass: notes together are sized so the keys a second stay level: one note where the notes come fastest, never two quick groups of notes together in a row, and two notes on the beats of a slow passage |
-//! | `trig` | 8K: the two outer lanes take the accents on the beat (snares and cymbals; long or hard-hit low notes), side to side. Instead of `edge` |
-//! | `pat` | the song in half-bar chunks (B47, `pattern`): a chunk whose sounds came before keeps their lanes, one whose rhythm came just before moves that shape, a new one takes a pattern (chords between the hands, stairs, a zigzag, a trill); then rules mend lanes hit too soon, held lanes and two very quick notes on one hand; 8K outer lanes are triggers only. The others but `j<ms>` and `s<seed>` mean nothing with it |
-//! | `nn7` | the neural arrangement: a network trained on hand-made charts picks the lanes, reading the original lanes of a keyboard chart and (4K, 6K) its key sounds (`nn` to `nn6` read as it); the others below mean nothing with it but `rule` and `j<ms>` |
-//! | `rule` | with `nn7`: a beam search mixes rule costs into the network's odds: a lane hit again sooner than `j<ms>`, more than two quick groups on one hand |
-//! | `sect` | the song in phrases of four bars (B45): drums are not searched: each drum keeps its own lane through the song and the one beside it for a quick hit again (`sect_drums`); 8K cymbals are triggers (`trig`) only on a phrase's first beat in its calmest phrases, on the half bars in the middle ones, everywhere in the loudest; other parts get the triggers so, through the search; a drum fill at a phrase's end runs across the lanes left to right. Returning bars are not turned (`vary`) |
 //! | `flip` | the sound that keeps the beat in a bar (the kick) goes to the other side of the lanes every other time its places in a bar come back; the bar's other notes stay |
-//! | `tl` | 8K: the triggers as a layer of their own (B54, `trigger`), over the lanes the other features chose: each phrase's steady off-beat sound goes to the triggers as trills (filled out by other notes between its hits; alone, with a note on the same hand in stairs, or on the other hand), pairs, or both triggers together on a bar's first beat; the other notes leave the outer lanes |
-//! | `voc` | with `pat`: a busy chunk (four groups or more in half a bar) whose keyboard original is scattered is laid as a figure of the vocabulary (B55, `docs/specs/arrange_pattern_vocabulary.md`): stairs, a bent stair, a trill, a zigzag, an anchor; chords as split stairs (`13 24 35`) or a jumptrill (`14 25 14 25`), from two groups of chords and on into the next half bar; a rhythm or chunk that comes back is sometimes played mirrored; with `tl`, the trigger layer's notes are decided first (`trigger::plan`) and the chunks laid around them, and a main note on the lane hit a sixteenth before moves within its hand |
-//! | `dbl` | with `pat`, 8K keyboard charts: a single note sometimes gets a second note with no sound of its own (B54, `double`, through `added_notes`, which the caller adds to the group), more on the stronger places of the bar; never two quick groups in a row. With `tl` and `voc`, some slow trigger streams (an eighth or more apart, not fillable into a trill) go on both triggers, each hit given a second note for the other trigger and, by run, nothing, a chord of one note a hand (25, 16, 34...) or a one-note stair on the main lanes under it |
 //! | `orig` | the original's lanes carried over (`orig`): a 7 key chart onto 6 or 8 lanes, a 5 key chart onto 6, each key keeping its place among the others, under one map for the chart (neighbour keys share a lane); a clash moves to the nearest free lane. On 8 lanes the triggers are a layer: the scratch, a chord's outermost key, both on a big chord on a strong beat. Other charts and 4 lanes are laid as `cp`. The others but `j<ms>` and `s<seed>` mean nothing with it |
-//! | `int` | the intent arrangement (B58, `intent`), 8K keyboard charts: the keys call, the triggers answer. Sounds with a clear pitch go on the keys, higher further right against the bar's middle pitch, a melody running one way as stairs; sounds without one, and a few low stabs between a melody's notes, answer on the triggers, a bar's first half left and second half right; a roll trills between the triggers, the scratch is a trigger; a sound that keeps the beat plays by itself (on the keys only where nothing else calls); early in the song and over keys moving in sixteenths, rolls trill on the eighths. Other lane counts and GFDM parts are laid as `auto`. The others but `j<ms>` mean nothing with it |
-//! | `cp` | lanes copied from hand-made charts a bar, half, quarter or eighth at a time (`copy`, after TCP): the piece with the same places and note counts, going on from the last copy where it can; needs a library (`copy::install`), else laid as `pat`. The others but `j<ms>` and `s<seed>` mean nothing with it |
+//! | `int` | the intent arrangement (B58, `intent`), 8K keyboard charts: the keys call, the triggers answer. Sounds with a clear pitch go on the keys, higher further right against the bar's middle pitch, a melody running one way as stairs; sounds without one, and a few low stabs between a melody's notes, answer on the triggers, each instrument from one side for four bars; a roll trills between the triggers, the scratch is a trigger; a sound that keeps the beat plays by itself (on the keys only where nothing else calls); early in the song and over keys moving in sixteenths, rolls trill on the eighths. Other lane counts and GFDM parts are laid as `auto`. The others but `j<ms>` mean nothing with it |
+//! | `cp` | lanes copied from hand-made charts a bar, half, quarter or eighth at a time (`copy`, after TCP): the piece with the same places and note counts, going on from the last copy where it can; needs a library (`copy::install`), else laid as `auto`. The others but `j<ms>` and `s<seed>` mean nothing with it |
 //! | `j<ms>` | the shortest time between two hits on one lane (default by difficulty) |
 //! | `run<2-6>` | with `hand`: this many quick notes may stay on one hand before it costs |
-//! | `d<ms>` | the shortest time between two played notes: denser notes leave the lanes (and play by themselves), weak beats first |
-//! | `mix<1-9>` | brings the other parts' notes onto the lanes where the part rests; more the higher |
-//! | `r<0-9>` | how much seeded noise goes into the costs; 0 none |
-//! | `s<seed>` | the seed (decimal); means nothing without `r` or `vary` |
+//! | `s<seed>` | the seed (decimal); means nothing without `vary`, `fig`, `cp` or `orig` |
 //!
 //! Keyboard charts are searched with four more costs, always on: a hand's
 //! single notes going back and forth between two lanes about a sixteenth
@@ -73,15 +59,8 @@
 //! nothing for the same one (an instrument's pitch, `intent::voices`): a
 //! jack of one sound is how hand-made charts with key sounds jack.
 
-/// The 8K neural arrangement's long triggers (`side`, B42); off since B45.
-const SIDES_ON: bool = false;
-
 /// Lane counts an arrangement can have.
 pub const LANE_COUNTS: [u8; 3] = [4, 6, 8];
-/// The most noise an arrangement takes (`r`).
-pub const MAX_NOISE: u8 = 9;
-/// The most of the other parts an arrangement brings in (`mix`).
-pub const MAX_MIX: u8 = 9;
 /// The longest one-hand run `run` lets through.
 pub const MAX_RUN: u8 = 6;
 /// Places in a bar `Group::slot` counts.
@@ -92,16 +71,10 @@ pub const BAR_SLOTS: u16 = 960;
 pub const SOURCE_STAMP: u64 = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 
 pub mod copy;
-mod double;
 mod intent;
-mod nn;
 mod orig;
-mod pattern;
-mod side;
 pub mod sound;
-pub mod trigger;
-pub use nn::Sounds;
-pub use side::Side;
+pub use sound::Sounds;
 
 /// How a chart is laid out again. Two arrangements that are equal give the
 /// same lanes; `key` writes each in one way only.
@@ -115,7 +88,6 @@ pub struct Arrange {
     pub pitch: bool,
     pub home: bool,
     pub stick: bool,
-    pub trill: bool,
     pub bal: bool,
     pub hand: bool,
     pub vary: bool,
@@ -125,33 +97,11 @@ pub struct Arrange {
     pub fig: bool,
     pub motif: bool,
     pub acc: bool,
-    pub trig: bool,
     pub even: bool,
     pub flip: bool,
-    /// The song in phrases (`sect`, B45).
-    pub sect: bool,
-    /// The song laid out chunk by chunk (B47, `pattern`).
-    pub pat: bool,
-    /// The neural arrangement (`nn`): a network trained on hand-made 4K, 6K
-    /// and 8K charts places the notes, drawn with `seed`; the other
-    /// features mean nothing with it.
-    pub nn: bool,
-    /// With `nn`: the rule costs (a lane hit again too soon, long runs on
-    /// one hand) mixed into the network's scores
-    /// in a beam search (`rule`, B39).
-    pub rule: bool,
     /// Guitar and bass: a note whose sound is held long becomes a long note
     /// (`ln`); `auto` turns it on for them.
     pub ln: bool,
-    /// 8K: the triggers are a layer of their own (`tl`, B54, `trigger`):
-    /// laid over the other features' lanes.
-    pub tl: bool,
-    /// With `pat`: busy chunks laid as figures of the vocabulary, mirrored
-    /// repeats, and (with `tl`) no quick jacks (`voc`, B55).
-    pub voc: bool,
-    /// With `pat`, 8K keyboard charts: single notes sometimes get a second,
-    /// soundless note (`dbl`, B54, `added_notes`).
-    pub dbl: bool,
     /// Lanes copied from hand-made charts (`cp`, `copy`).
     pub copy: bool,
     /// The original's lanes carried over (`orig`, `orig`): 7 keys to 6 or
@@ -166,12 +116,6 @@ pub struct Arrange {
     /// The shortest time between two hits on one lane, ms; `None` the
     /// difficulty's default (`default_jack_ms`).
     pub jack_ms: Option<u16>,
-    /// The shortest time between two played notes, ms; `None` keeps all.
-    pub thin_ms: Option<u16>,
-    /// How much of the other parts comes onto the lanes, 0..=`MAX_MIX`.
-    pub mix: u8,
-    /// Noise in the costs, 0..=`MAX_NOISE`.
-    pub noise: u8,
     pub seed: u64,
 }
 
@@ -226,31 +170,6 @@ impl Arrange {
                 ..Default::default()
             };
         }
-        if self.pat {
-            return Arrange {
-                lanes: self.lanes,
-                pat: true,
-                tl: self.tl && self.lanes == 8,
-                voc: self.voc,
-                dbl: self.dbl && self.lanes == 8 && matches!(kind, Source::Keys { .. }),
-                jack_ms: self.jack_ms,
-                seed: self.seed,
-                ..Default::default()
-            };
-        }
-        if self.nn {
-            return Arrange {
-                lanes: self.lanes,
-                nn: true,
-                rule: self.rule,
-                tl: self.tl && self.lanes == 8,
-                jack_ms: self.jack_ms.filter(|_| self.rule),
-                seed: self.seed,
-                ..Default::default()
-            };
-        }
-        self.voc = false;
-        self.dbl = false;
         if kind != Source::Strings {
             self.ln = false;
         }
@@ -274,19 +193,11 @@ impl Arrange {
         }
         if self.lanes != 8 {
             self.edge = false;
-            self.trig = false;
-            self.tl = false;
-        }
-        if self.trig {
-            self.edge = false;
-        }
-        if self.sect {
-            self.vary = false;
         }
         if !self.hand || self.run < 2 {
             self.run = 0;
         }
-        if self.noise == 0 && !self.vary && !self.fig && !self.nn {
+        if !self.vary && !self.fig {
             self.seed = 0;
         }
         self
@@ -302,13 +213,9 @@ impl Arrange {
             (self.intent, "int"),
             (self.orig, "orig"),
             (self.copy, "cp"),
-            (self.pat, "pat"),
-            (self.nn, "nn7"),
-            (self.rule, "rule"),
             (self.pitch, "pitch"),
             (self.home, "home"),
             (self.stick, "stick"),
-            (self.trill, "trill"),
             (self.bal, "bal"),
             (self.hand, "hand"),
             (self.vary, "vary"),
@@ -318,14 +225,9 @@ impl Arrange {
             (self.fig, "fig"),
             (self.motif, "motif"),
             (self.acc, "acc"),
-            (self.trig, "trig"),
             (self.even, "even"),
             (self.flip, "flip"),
-            (self.sect, "sect"),
             (self.ln, "ln"),
-            (self.tl, "tl"),
-            (self.voc, "voc"),
-            (self.dbl, "dbl"),
         ] {
             if on {
                 out += "+";
@@ -335,27 +237,10 @@ impl Arrange {
         if let Some(j) = self.jack_ms {
             out += &format!("+j{j}");
         }
-        if let Some(d) = self.thin_ms {
-            out += &format!("+d{d}");
-        }
         if self.run >= 2 {
             out += &format!("+run{}", self.run);
         }
-        if self.mix > 0 {
-            out += &format!("+mix{}", self.mix);
-        }
-        if self.noise > 0 {
-            out += &format!("+r{}", self.noise);
-        }
-        if self.seed != 0
-            && (self.noise > 0
-                || self.vary
-                || self.fig
-                || self.nn
-                || self.pat
-                || self.copy
-                || self.orig)
-        {
+        if self.seed != 0 && (self.vary || self.fig || self.copy || self.orig) {
             out += &format!("+s{}", self.seed);
         }
         out
@@ -380,18 +265,12 @@ impl Arrange {
         for p in parts {
             match p {
                 "auto" => a.auto = true,
-                // "nn" to "nn4" are earlier models (before B38, B40, B41, B43), read
-                // as today's.
-                "nn" | "nn2" | "nn3" | "nn4" | "nn5" | "nn6" | "nn7" => a.nn = true,
-                "rule" => a.rule = true,
-                "pat" => a.pat = true,
                 "cp" => a.copy = true,
                 "orig" => a.orig = true,
                 "int" => a.intent = true,
                 "pitch" => a.pitch = true,
                 "home" => a.home = true,
                 "stick" => a.stick = true,
-                "trill" => a.trill = true,
                 "bal" => a.bal = true,
                 "hand" => a.hand = true,
                 "vary" => a.vary = true,
@@ -401,21 +280,12 @@ impl Arrange {
                 "fig" => a.fig = true,
                 "motif" => a.motif = true,
                 "acc" => a.acc = true,
-                "trig" => a.trig = true,
                 "even" => a.even = true,
                 "flip" => a.flip = true,
-                "sect" => a.sect = true,
                 "ln" => a.ln = true,
-                "tl" => a.tl = true,
-                "voc" => a.voc = true,
-                "dbl" => a.dbl = true,
                 _ => {
                     if let Some(m) = p.strip_prefix("run") {
                         a.run = number(m).filter(|m| (2..=MAX_RUN as u64).contains(m))? as u8;
-                        continue;
-                    }
-                    if let Some(m) = p.strip_prefix("mix") {
-                        a.mix = number(m).filter(|&m| m <= MAX_MIX as u64)? as u8;
                         continue;
                     }
                     let (head, num) = p.split_at(p.char_indices().nth(1)?.0);
@@ -423,8 +293,6 @@ impl Arrange {
                     let ms = || u16::try_from(num).ok().filter(|&v| v > 0);
                     match head {
                         "j" => a.jack_ms = Some(ms()?),
-                        "d" => a.thin_ms = Some(ms()?),
-                        "r" => a.noise = (num <= MAX_NOISE as u64).then_some(num as u8)?,
                         "s" => a.seed = num,
                         _ => return None,
                     }
@@ -444,24 +312,6 @@ pub enum Preset {
     /// quick repeats make figures, returning bars keep their hands, and
     /// guitar chords follow the drums' accents and keep the load level.
     Flow,
-    /// Quick notes go strictly between the hands, no lane is hit twice
-    /// quickly.
-    Alternate,
-    /// `Flow` with notes closer than 150 ms thinned to sounds.
-    Easy,
-    /// `Flow` with the other parts' notes brought in where the part rests.
-    Session,
-    /// `Flow` laid out by the song's phrases (`sect`): one drum layout,
-    /// triggers where the song is loud, fills across the lanes.
-    Song,
-    /// The neural arrangement (`nn`).
-    Neural,
-    /// The neural arrangement with the rule costs mixed in (`nn+rule`).
-    NeuralRule,
-    /// Chunk by chunk (`pat`, B47): repeated sounds keep their lanes, new
-    /// ones take a pattern, busy ones a figure of the vocabulary (`voc`,
-    /// B55); on 8K the trigger layer and accent doubles (`tl`, `dbl`, B54).
-    Pattern,
     /// Lanes copied from hand-made charts (`cp`).
     Copy,
     /// The original's lanes carried over (`orig`).
@@ -471,31 +321,12 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 11] = [
-        Preset::Intent,
-        Preset::Original,
-        Preset::Copy,
-        Preset::Pattern,
-        Preset::Flow,
-        Preset::Song,
-        Preset::Alternate,
-        Preset::Easy,
-        Preset::Session,
-        Preset::Neural,
-        Preset::NeuralRule,
-    ];
+    pub const ALL: [Preset; 4] = [Preset::Intent, Preset::Original, Preset::Copy, Preset::Flow];
 
     /// The name in `config.dat`.
     pub fn name(self) -> &'static str {
         match self {
             Preset::Flow => "flow",
-            Preset::Alternate => "alt",
-            Preset::Easy => "easy",
-            Preset::Session => "session",
-            Preset::Song => "song",
-            Preset::Neural => "nn",
-            Preset::NeuralRule => "nnr",
-            Preset::Pattern => "pat",
             Preset::Copy => "cp",
             Preset::Original => "orig",
             Preset::Intent => "int",
@@ -535,30 +366,6 @@ impl Preset {
         };
         match self {
             Preset::Flow => flow,
-            Preset::Alternate => base,
-            Preset::Easy => Arrange {
-                thin_ms: Some(150),
-                ..flow
-            },
-            Preset::Session => Arrange { mix: 5, ..flow },
-            Preset::Song => Arrange {
-                sect: true,
-                vary: false,
-                edge: false,
-                trig: true,
-                ..flow
-            },
-            Preset::Neural => Arrange {
-                lanes,
-                nn: true,
-                ..Default::default()
-            },
-            Preset::NeuralRule => Arrange {
-                lanes,
-                nn: true,
-                rule: true,
-                ..Default::default()
-            },
             Preset::Copy => Arrange {
                 lanes,
                 copy: true,
@@ -572,14 +379,6 @@ impl Preset {
             Preset::Intent => Arrange {
                 lanes,
                 intent: true,
-                ..Default::default()
-            },
-            Preset::Pattern => Arrange {
-                lanes,
-                pat: true,
-                tl: true,
-                voc: true,
-                dbl: true,
                 ..Default::default()
             },
         }
@@ -728,15 +527,11 @@ const JACK_BASE: f64 = 300.0;
 const JACK: f64 = 700.0;
 /// A lane away from a liked lane.
 const PREFER: f64 = 100.0;
-/// Each lane further than next to the last lane of a quick repeat (`trill`).
-const TRILL: f64 = 150.0;
 /// Each recent hit (decayed over `LOAD_HALF_LIFE_MS`) on a lane, and each
 /// more on one hand than the other (`bal`).
 const LANE_LOAD: f64 = 30.0;
 const HAND_LOAD: f64 = 15.0;
 const LOAD_HALF_LIFE_MS: f64 = 1000.0;
-/// Noise at `r1`.
-const NOISE: f64 = 40.0;
 /// A rest this long ends a phrase (`pitch`).
 const PHRASE_GAP_MS: i64 = 750;
 /// `hand`: notes this close are one quick run; each more of a run on one
@@ -817,10 +612,6 @@ const MOTIF: f64 = 90.0;
 /// `motif`: under this many notes a second a returning bar keeps its lanes
 /// too, three times of four.
 const MOTIF_CALM: f64 = 5.0;
-/// `trig`: the pull an accent has to an outer lane, and an outer hit on
-/// the side of the last one within `EDGE_GAP_MS`.
-const TRIG_ACCENT: f64 = 250.0;
-const TRIG_SAME: f64 = 80.0;
 /// `vary`: the most a lane's bias in a returning bar costs.
 const VARY: f64 = 160.0;
 /// `edge`: an outer note that is not an accent, one sooner than
@@ -831,10 +622,6 @@ const EDGE_GAP_MS: i64 = 700;
 const EDGE_ACCENT: f64 = 120.0;
 /// `edge`: a guitar or bass note this long (1/300 s) is an accent.
 const LONG_TICKS: u16 = 90;
-/// `mix`: another part's note comes in when the arranged part has no note
-/// within `MIX_GAP_MS - MIX_STEP_MS * mix` of it.
-const MIX_GAP_MS: i64 = 600;
-const MIX_STEP_MS: i64 = 50;
 /// A note left off the lanes because long notes hold them.
 const DROP: f64 = 400.0;
 /// Keyboard charts: a jack this quick (about a 24th at 150 BPM) is one a
@@ -933,109 +720,11 @@ fn accent(kind: Source, g: &Group, i: usize) -> bool {
     }
 }
 
-/// How much a group is kept when notes are too dense (`d`, `mix`): strong
-/// beats, chords, kicks, snares and cymbals, a change of pitch, long notes;
-/// another part's notes least.
-fn priority(kind: Source, g: &Group, last_pitch: Option<u16>) -> i32 {
-    let mut p = 2 * g.strength() as i32;
-    if g.notes.len() > 1 {
-        p += 2;
-    }
-    for n in &g.notes {
-        match n.from.unwrap_or(kind) {
-            Source::Drums => {
-                p += match n.origin {
-                    1 | 2 | 5 => 2,
-                    3 | 4 => 1,
-                    _ => 0,
-                }
-            }
-            Source::Strings => {
-                if last_pitch.is_some_and(|l| l != n.key & 0xff) {
-                    p += 2;
-                }
-                if n.ticks >= 60 {
-                    p += 1;
-                }
-            }
-            Source::Keys { .. } => {
-                if n.hold_ms > 0 {
-                    p += 1;
-                }
-            }
-        }
-    }
-    if matches!(kind, Source::Keys { .. }) {
-        p += g.accent as i32;
-    }
-    if g.borrowed() {
-        p -= 3;
-    }
-    p
-}
-
-/// Of `order` (group indices in time order), those kept when no two may be
-/// closer than `gap` ms: of two too close, the lower `prio` goes (the later
-/// on a tie).
-fn thin(order: &[usize], groups: &[Group], prio: &[i32], gap: i64) -> Vec<usize> {
-    let mut kept: Vec<usize> = Vec::with_capacity(order.len());
-    'next: for &g in order {
-        while let Some(&top) = kept.last() {
-            if groups[g].ms - groups[top].ms >= gap {
-                break;
-            }
-            if prio[g] > prio[top] {
-                kept.pop();
-            } else {
-                continue 'next;
-            }
-        }
-        kept.push(g);
-    }
-    kept
-}
-
-/// The groups that take lanes (in time order): the arranged part's, other
-/// parts' where the part rests (`mix`), then thinned (`d`).
-fn played(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<usize> {
-    let mut last_pitch = None;
-    let prio: Vec<i32> = groups
-        .iter()
-        .map(|g| {
-            let p = priority(kind, g, last_pitch);
-            if !g.borrowed() && kind == Source::Strings {
-                last_pitch = g.notes.first().map(|n| n.key & 0xff);
-            }
-            p
-        })
-        .collect();
-    let main_ms: Vec<i64> = groups
-        .iter()
-        .filter(|g| !g.borrowed())
-        .map(|g| g.ms)
-        .collect();
-    let mut order: Vec<usize> = (0..groups.len())
+/// The groups that take lanes (in time order): the arranged part's own.
+fn played(groups: &[Group]) -> Vec<usize> {
+    (0..groups.len())
         .filter(|&i| !groups[i].borrowed())
-        .collect();
-    if a.mix > 0 {
-        let gap = MIX_GAP_MS - MIX_STEP_MS * a.mix as i64;
-        let free: Vec<usize> = (0..groups.len())
-            .filter(|&i| groups[i].borrowed())
-            .filter(|&i| {
-                let ms = groups[i].ms;
-                let at = main_ms.partition_point(|&m| m < ms);
-                let before = at.checked_sub(1).map(|j| ms - main_ms[j]);
-                let after = main_ms.get(at).map(|m| m - ms);
-                before.into_iter().chain(after).all(|d| d >= gap)
-            })
-            .collect();
-        order.extend(thin(&free, groups, &prio, gap / 2));
-        order.sort_by_key(|&i| (groups[i].ms, groups[i].borrowed(), i));
-    }
-    match a.thin_ms {
-        Some(d) => thin(&order, groups, &prio, d as i64),
-        None => order,
-    }
+        .collect()
 }
 
 /// How a returning bar is laid out again (`vary`): its liked lanes turned
@@ -1280,257 +969,6 @@ fn flips(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Vec<bool>> {
     out
 }
 
-/// `sect`: where a group is in the song's phrases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sect {
-    /// 0 the calmest phrases (fewest notes, the bottom three tenths), 1
-    /// the middle, 2 the loudest (the top three tenths).
-    tier: u8,
-    /// In a drum fill: a bar of snare and tom hits unlike the one before.
-    fill: bool,
-    /// The first beat of a phrase, or of the bar after a fill.
-    start: bool,
-}
-
-/// Bars a phrase has (`sect`).
-const PHRASE_BARS: u32 = 4;
-
-/// `sect`: each group's place in the phrases. Without `sect`, every group is
-/// in a loud phrase and no fill (the arrangement is as before).
-fn sections(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Sect> {
-    let plain = Sect {
-        tier: 2,
-        fill: false,
-        start: false,
-    };
-    let mut out = vec![plain; groups.len()];
-    let own: Vec<usize> = (0..groups.len())
-        .filter(|&i| !groups[i].borrowed())
-        .collect();
-    let Some(&first) = own.first() else {
-        return out;
-    };
-    if !a.sect {
-        return out;
-    }
-    let b0 = groups[first].bar;
-    let phrase = |gi: usize| (groups[gi].bar.saturating_sub(b0) / PHRASE_BARS) as usize;
-    let count = phrase(*own.last().unwrap()) + 1;
-    let mut notes = vec![0usize; count];
-    for &gi in &own {
-        notes[phrase(gi)] += groups[gi].notes.len();
-    }
-    // A phrase's rank: the share of the phrases with fewer notes.
-    let tier: Vec<u8> = notes
-        .iter()
-        .map(|&c| {
-            let below = notes.iter().filter(|&&o| o < c).count() as f64;
-            let r = below / count.max(2).saturating_sub(1) as f64;
-            match () {
-                _ if c == 0 || r < 0.3 => 0,
-                _ if r >= 0.7 => 2,
-                _ => 1,
-            }
-        })
-        .collect();
-    let hashes = bar_hashes(kind, groups);
-    let is_fill_drum = |n: &Note| n.from.is_none() && matches!(n.origin, 1 | 3 | 4);
-    for &gi in &own {
-        let g = &groups[gi];
-        let p = phrase(gi);
-        let start = g.bar == b0 + p as u32 * PHRASE_BARS && g.slot == 0;
-        out[gi] = Sect {
-            tier: tier[p],
-            fill: false,
-            start,
-        };
-    }
-    if kind != Source::Drums {
-        return out;
-    }
-    // A fill: a bar with four snare and tom hits or more, two of them toms,
-    // seven tenths of its hits or more, no hi-hat, unlike the bar before it. The bar after it starts a phrase.
-    let mut i = 0;
-    while i < own.len() {
-        let bar = groups[own[i]].bar;
-        let mut e = i;
-        while e < own.len() && groups[own[e]].bar == bar {
-            e += 1;
-        }
-        let hits = || own[i..e].iter().flat_map(|&gi| groups[gi].notes.iter());
-        let drums = hits().filter(|n| is_fill_drum(n)).count();
-        let toms = hits().filter(|n| is_fill_drum(n) && n.origin != 1).count();
-        let before = own[..i]
-            .iter()
-            .rev()
-            .find(|&&gi| groups[gi].bar + 1 == bar)
-            .map(|&gi| hashes[gi]);
-        let all = hits().count();
-        let hat = hits().any(|n| n.origin == 0);
-        if drums >= 4
-            && toms >= 2
-            && drums * 10 >= all * 7
-            && !hat
-            && before != Some(hashes[own[i]])
-        {
-            for &gi in &own[i..e] {
-                if groups[gi].notes.iter().any(is_fill_drum) {
-                    out[gi].fill = true;
-                }
-            }
-            if let Some(&gi) = own.get(e) {
-                out[gi].start |= groups[gi].bar == bar + 1 && groups[gi].slot == 0;
-            }
-        }
-        i = e;
-    }
-    out
-}
-
-/// `sect`: each drum's own lane and the one it goes to for a quick hit
-/// again, by lane count (HH, SD, BD, HT, LT, CY). On 8K a cymbal that is not
-/// a trigger takes an inner lane; triggers are the outer two.
-fn sect_drum_lanes(lanes: u8) -> ([u8; 6], [u8; 6]) {
-    match lanes {
-        4 | 6 => drum_lanes(lanes),
-        _ => ([1, 3, 4, 5, 6, 6], [2, 2, 5, 4, 5, 5]),
-    }
-}
-
-/// `sect` drums: no search. Each drum keeps its lane through the song
-/// (`sect_drum_lanes`) and goes to its second lane only when hit again
-/// sooner than `jack` ms; a fill runs over the inner lanes left to right;
-/// 8K cymbals where the phrase allows (`sect_trigger`) take the outer
-/// lanes, side to side. The same bar played the same way is laid out the
-/// same.
-fn sect_drums(a: &Arrange, groups: &[Group], jack: f64) -> Vec<Vec<Option<u8>>> {
-    let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
-    let (home, alt) = sect_drum_lanes(a.lanes);
-    let sects = sections(a, Source::Drums, groups);
-    let mut out: Vec<Vec<Option<u8>>> = groups.iter().map(|g| vec![None; g.notes.len()]).collect();
-    // Each drum's last hit: ms and lane.
-    let mut last: [(i64, u8); 6] = [(i64::MIN / 4, 0); 6];
-    let mut side = 1usize;
-    // Fill spans: start and end ms of each run of fill groups.
-    let mut fill_span = vec![(0i64, 0i64); groups.len()];
-    let mut i = 0;
-    while i < groups.len() {
-        if !sects[i].fill {
-            i += 1;
-            continue;
-        }
-        let mut e = i;
-        while e < groups.len() && (sects[e].fill || groups[e].borrowed()) {
-            e += 1;
-        }
-        for span in &mut fill_span[i..e] {
-            *span = (groups[i].ms, groups[e - 1].ms);
-        }
-        i = e;
-    }
-    let (lo, hi) = if n == 8 {
-        (1.0, 6.0)
-    } else {
-        (0.0, (n - 1) as f64)
-    };
-    for (gi, g) in groups.iter().enumerate() {
-        if g.borrowed() {
-            continue;
-        }
-        let mut used = 0u16;
-        // Cymbals first (the outer lanes), then by drum.
-        let mut idx: Vec<usize> = (0..g.notes.len()).collect();
-        idx.sort_by_key(|&k| (g.notes[k].origin != 5, g.notes[k].origin, k));
-        idx.truncate(n);
-        for k in idx {
-            let d = g.notes[k].origin.min(5) as usize;
-            let mut want = if sects[gi].fill && matches!(d, 1 | 3 | 4) {
-                let (t0, t1) = fill_span[gi];
-                let at = if t1 > t0 {
-                    (g.ms - t0) as f64 / (t1 - t0) as f64
-                } else {
-                    0.0
-                };
-                (lo + at * (hi - lo)).round() as u8
-            } else if ((g.ms - last[d].0) as f64) < jack {
-                if last[d].1 == home[d] {
-                    alt[d]
-                } else {
-                    home[d]
-                }
-            } else {
-                home[d]
-            };
-            if n == 8 && d == 5 && a.trig && sect_trigger(&sects[gi], g) {
-                side ^= 1;
-                let outer = if side == 0 { 0 } else { 7 };
-                if used & 1 << outer == 0 {
-                    want = outer;
-                }
-            }
-            // Taken: the nearest free lane (inner first on 8K).
-            if used & 1 << want != 0 {
-                let free = (0..n as u8)
-                    .filter(|&l| used & 1 << l == 0)
-                    .min_by_key(|&l| {
-                        let outer = n == 8 && (l == 0 || l == 7);
-                        (
-                            (l as i32 - want as i32).abs() + if outer { 8 } else { 0 },
-                            l,
-                        )
-                    });
-                match free {
-                    Some(l) => want = l,
-                    None => continue,
-                }
-            }
-            used |= 1 << want;
-            out[gi][k] = Some(want);
-            last[d] = (g.ms, want);
-        }
-        // An outer lane over all three keys beside it cannot be seen: the
-        // cymbal goes inside.
-        if hides(n, used, 0) {
-            for (k, lane) in out[gi].iter_mut().enumerate() {
-                if matches!(*lane, Some(0) | Some(7)) {
-                    let free = (1..7u8).find(|&l| used & 1 << l == 0);
-                    *lane = free;
-                    if let Some(l) = free {
-                        used |= 1 << l;
-                        last[g.notes[k].origin.min(5) as usize].1 = l;
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// `sect`: whether an 8K accent may be a trigger in its phrase.
-fn sect_trigger(sect: &Sect, g: &Group) -> bool {
-    match sect.tier {
-        0 => sect.start,
-        1 => sect.start || g.strength() >= 3,
-        _ => true,
-    }
-}
-
-/// `dbl` (8K keyboard charts with `pat`): the notes each group gets, none
-/// with a sound of its own (`double`): a single note sometimes a second, and
-/// the groups the trigger plan plays on both triggers what they lack for
-/// that and the main lanes under it. The caller adds them to the groups
-/// before arranging; nothing without `dbl`.
-pub fn added_notes(a: &Arrange, kind: Source, groups: &[Group]) -> Vec<Vec<Note>> {
-    let a = a.for_part(kind);
-    match kind {
-        Source::Keys { lanes } if a.dbl => {
-            let want = trigger::both_hits(kind, groups);
-            double::doubles(a.seed, lanes, groups, &want)
-        }
-        _ => vec![Vec::new(); groups.len()],
-    }
-}
-
 /// What `acc` and `even` do with a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Accent {
@@ -1671,57 +1109,6 @@ fn even_sizes(groups: &[Group], own: &[usize], want: &[usize]) -> Vec<usize> {
     size
 }
 
-/// `trig`: whether note `i` of `g` is an accent on the beat.
-/// 8K neural arrangement: whether note `i` of `g` may be a trigger (an
-/// outer lane). Drums: a snare or cymbal off the sixteenths, a kick on a
-/// half bar. Guitar and bass: `trig_accent`, or a long note. A keyboard chart:
-/// on a beat, a long note, or (when its key sound is measured, `loud` its
-/// rank 0..1) among the louder half of the chart's sounds; with no sound
-/// known, any note (the network learned DJMAX's own triggers).
-fn trig_ok(kind: Source, g: &Group, i: usize, loud: Option<f64>) -> bool {
-    let n = &g.notes[i];
-    let strength = g.strength();
-    match n.from.unwrap_or(kind) {
-        Source::Drums => {
-            ((n.origin == 1 || n.origin == 5) && strength >= 1) || (n.origin == 2 && strength >= 3)
-        }
-        Source::Strings => n.hold_ms > 0 || trig_accent(kind, g, i),
-        Source::Keys { .. } => match loud {
-            None => true,
-            Some(r) => strength >= 2 || n.hold_ms > 0 || r >= 0.5,
-        },
-    }
-}
-
-/// 8K neural arrangement: whether note `i` of `g` is a trigger by nature:
-/// a cymbal, or a keyboard chart's scratch (the leftmost note of a group with
-/// one, `Group::accent`).
-fn trig_pref(kind: Source, g: &Group, i: usize) -> bool {
-    match g.notes[i].from.unwrap_or(kind) {
-        Source::Drums => g.notes[i].origin == 5,
-        Source::Keys { .. } => g.accent >= 2 && leftmost(g, i),
-        Source::Strings => false,
-    }
-}
-
-fn trig_accent(kind: Source, g: &Group, i: usize) -> bool {
-    let n = &g.notes[i];
-    let strength = g.strength();
-    match n.from.unwrap_or(kind) {
-        Source::Drums => (n.origin == 1 || n.origin == 5) && strength >= 1,
-        Source::Strings => {
-            let lowest = g.notes.iter().all(|m| (m.key & 0xff) >= (n.key & 0xff));
-            let first = g.notes.iter().position(|m| m.key == n.key) == Some(i);
-            lowest
-                && first
-                && (n.ticks >= LONG_TICKS || strength == 4 || (strength >= 2 && g.accent >= 2))
-        }
-        Source::Keys { .. } => {
-            leftmost(g, i) && (strength == 4 || (strength >= 1 && g.accent >= 2))
-        }
-    }
-}
-
 /// Each returning bar's turn (`vary`), by group: `None` for a bar the
 /// first time it comes, and for other parts' notes.
 fn bar_turns(a: &Arrange, kind: Source, n: usize, groups: &[Group]) -> Vec<Option<Turn>> {
@@ -1768,44 +1155,6 @@ fn bar_turns(a: &Arrange, kind: Source, n: usize, groups: &[Group]) -> Vec<Optio
     out
 }
 
-/// The lane each note of each group goes on, `None` for a note that plays
-/// by itself: thinned (`d`), another part's note not brought in (`mix`), or
-/// left over when a group has more notes than free lanes (a long note
-/// holds its lane to its end). `jack_ms` is the shortest repeat on a lane
-/// when the arrangement has none (`j`). Groups are in time order.
-/// `arrange`, and the notes an 8K neural arrangement turns into long
-/// triggers (`side`, B42): their lanes are already the outer ones, and the
-/// caller makes each a long note ending where its `Side` says.
-pub fn arrange_with_sides(
-    a: &Arrange,
-    kind: Source,
-    jack_ms: u16,
-    groups: &[Group],
-) -> (Vec<Vec<Option<u8>>>, Vec<Side>) {
-    arrange_with_sides_and_sounds(a, kind, jack_ms, groups, None)
-}
-
-/// `arrange_with_sides` with the chart's key sounds measured (B41): the
-/// neural arrangement reads them; `None` when they are not known.
-pub fn arrange_with_sides_and_sounds(
-    a: &Arrange,
-    kind: Source,
-    jack_ms: u16,
-    groups: &[Group],
-    sounds: Option<&Sounds>,
-) -> (Vec<Vec<Option<u8>>>, Vec<Side>) {
-    let mut lanes = arrange_with_sounds(a, kind, jack_ms, groups, sounds);
-    let r = resolve(a, kind, groups);
-    // The neural arrangement's long triggers (B42) are off (B45): they came
-    // where nothing in the song held.
-    let sides = if r.nn && r.lanes == 8 && SIDES_ON {
-        side::sides(r.seed, groups, &mut lanes)
-    } else {
-        Vec::new()
-    };
-    (lanes, sides)
-}
-
 pub fn arrange(a: &Arrange, kind: Source, jack_ms: u16, groups: &[Group]) -> Vec<Vec<Option<u8>>> {
     arrange_with_sounds(a, kind, jack_ms, groups, None)
 }
@@ -1819,27 +1168,10 @@ pub fn arrange_with_sounds(
     sounds: Option<&Sounds>,
 ) -> Vec<Vec<Option<u8>>> {
     let a = resolve(a, kind, groups);
-    if a.tl && a.voc && a.pat {
-        // B54 T4: the trigger layer first, the main lanes around it.
-        let fixed = trigger::plan(kind, groups, a.dbl);
-        let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
-        let mut lanes = pattern::arrange(&a, kind, jack, groups, Some(&fixed), sounds);
-        trigger::lend_to_runs(groups, &mut lanes);
-        trigger::unjack(groups, &mut lanes);
-        return lanes;
-    }
-    let mut lanes = arrange_base(&a, kind, jack_ms, groups, sounds);
-    if a.tl {
-        trigger::lay(kind, groups, &mut lanes);
-        if a.voc {
-            trigger::unjack(groups, &mut lanes);
-        }
-    }
-    lanes
+    arrange_base(&a, kind, jack_ms, groups, sounds)
 }
 
-/// `arrange_with_sounds` for a resolved arrangement, before the trigger
-/// layer (`tl`).
+/// `arrange_with_sounds` for a resolved arrangement.
 fn arrange_base(
     a: &Arrange,
     kind: Source,
@@ -1854,9 +1186,7 @@ fn arrange_base(
             return lanes;
         }
         // Not laid by intent: as `auto` would.
-        let auto = auto(a.lanes, kind, groups).for_part(kind);
-        let lanes = arrange_base(&auto, kind, jack_ms, groups, sounds);
-        return lanes;
+        return as_auto(&a, kind, jack_ms, groups, sounds);
     }
     if a.orig || a.copy {
         copy::load_default();
@@ -1869,34 +1199,14 @@ fn arrange_base(
         if let Some(lanes) = copy::arrange(&a, kind, jack, groups, sounds) {
             return lanes;
         }
-        return pattern::arrange(&a, kind, jack, groups, None, sounds);
+        return as_auto(&a, kind, jack_ms, groups, sounds);
     }
     if a.copy {
         let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
         if let Some(lanes) = copy::arrange(&a, kind, jack, groups, sounds) {
             return lanes;
         }
-        return pattern::arrange(&a, kind, jack, groups, None, sounds);
-    }
-    if a.pat {
-        return pattern::arrange(
-            &a,
-            kind,
-            a.jack_ms.unwrap_or(jack_ms) as f64,
-            groups,
-            None,
-            sounds,
-        );
-    }
-    if a.nn {
-        if a.rule {
-            let jack_ms = a.jack_ms.unwrap_or(jack_ms) as f64;
-            return nn::arrange_mixed(a.lanes, a.seed, groups, kind, sounds, nn::Rules { jack_ms });
-        }
-        return nn::arrange(a.lanes, a.seed, groups, kind, sounds);
-    }
-    if a.sect && kind == Source::Drums {
-        return sect_drums(&a, groups, a.jack_ms.unwrap_or(jack_ms) as f64);
+        return as_auto(&a, kind, jack_ms, groups, sounds);
     }
     // A keyboard chart's notes by voice (instrument and pitch, B59).
     let voices = match (kind, sounds) {
@@ -1917,6 +1227,19 @@ fn arrange_base(
         }
     }
     search(&a, kind, jack_ms, groups, &want, &voices).1
+}
+
+/// `groups` laid as `auto` would, for an arrangement that does not lay them
+/// (intent on another lane count or part, copy without a library).
+fn as_auto(
+    a: &Arrange,
+    kind: Source,
+    jack_ms: u16,
+    groups: &[Group],
+    sounds: Option<&Sounds>,
+) -> Vec<Vec<Option<u8>>> {
+    let auto = auto(a.lanes, kind, groups).for_part(kind);
+    arrange_base(&auto, kind, jack_ms, groups, sounds)
 }
 
 /// A note's sound for the search's lane memory: its voice (`intent::voices`)
@@ -1944,17 +1267,15 @@ fn search(
     let n = a.lanes.clamp(1, MAX_LANES as u8) as usize;
     let jack = a.jack_ms.unwrap_or(jack_ms) as f64;
     let repeat_ms = (2.0 * jack).max(250.0) as i64;
-    let sects = sections(&a, kind, groups);
     let (home, alt) = drum_lanes(a.lanes);
     let homes = vec![home; groups.len()];
-    let trig = a.trig && n == 8;
-    let edge = a.edge && n == 8 && !trig;
-    let outer = |l: usize| (edge || trig) && (l == 0 || l == n - 1);
+    let edge = a.edge && n == 8;
+    let outer = |l: usize| edge && (l == 0 || l == n - 1);
 
     // Each note's liked lane (a fraction of a lane allowed), by group.
     let mut liked = liked_lanes(&a, kind, n, groups, &homes);
     let figs = figures(&a, kind, n, groups, &mut liked);
-    let play = played(&a, kind, groups);
+    let play = played(groups);
     let turns = bar_turns(&a, kind, n, groups);
     for (likes, turn) in liked.iter_mut().zip(&turns) {
         if let Some(t) = turn {
@@ -2035,7 +1356,6 @@ fn search(
         cost: 0.0,
         node: 0,
     }];
-    let seed = SplitMix64::new(a.seed).next_u64();
     let bucket = (jack / 2.0).max(1.0);
     let half = n / 2;
     // Quick groups that may follow the first on one hand at no cost.
@@ -2061,26 +1381,12 @@ fn search(
         let ids = &order[gi];
         let k = ids.len();
         let mut noise = [0.0f64; MAX_LANES];
-        if a.noise > 0 {
-            for (lane, v) in noise.iter_mut().enumerate().take(n) {
-                let mut r = SplitMix64::new(
-                    seed ^ (gi as u64).wrapping_mul(0x2545_f491_4f6c_dd1d) ^ lane as u64,
-                );
-                *v = r.next_unit() * NOISE * a.noise as f64;
-            }
-        }
         if let Some(t) = &turns[gi] {
             for (v, b) in noise.iter_mut().zip(&t.bias) {
                 *v += b;
             }
         }
-        let accents: Vec<bool> = ids
-            .iter()
-            .map(|&i| {
-                (edge && accent(kind, g, i))
-                    || (trig && trig_accent(kind, g, i) && sect_trigger(&sects[gi], g))
-            })
-            .collect();
+        let accents: Vec<bool> = ids.iter().map(|&i| edge && accent(kind, g, i)).collect();
         let fig = figs[gi];
         let prefer = if fig { FIG } else { PREFER };
         next.clear();
@@ -2133,12 +1439,8 @@ fn search(
                     }
                 }
                 // Plain notes like the inner lanes.
-                if (edge || trig) && !accents[j] {
+                if edge && !accents[j] {
                     target = target.map(|t| t.clamp(1.0, (n - 2) as f64));
-                }
-                // `trig`: an accent likes no lane but the outer ones.
-                if trig && accents[j] {
-                    target = None;
                 }
                 for l in 0..n {
                     let mut cost = noise[l];
@@ -2175,25 +1477,18 @@ fn search(
                     if let Some(t) = target {
                         cost += prefer * (l as f64 - t).abs();
                     }
-                    if let (true, Some(last_lane)) = (a.trill, prev) {
-                        let d = (l as i32 - last_lane as i32).unsigned_abs();
-                        cost += TRILL * d.saturating_sub(1) as f64;
-                    }
                     if a.bal {
                         cost += LANE_LOAD * load[l];
                     }
                     if outer(l) {
                         if accents[j] {
-                            cost -= if trig { TRIG_ACCENT } else { EDGE_ACCENT };
+                            cost -= EDGE_ACCENT;
                         } else {
                             cost += EDGE_PLAIN;
                         }
                         let soon = g.ms - s.edge_ms < EDGE_GAP_MS;
                         if edge && soon {
                             cost += EDGE_SOON;
-                        }
-                        if trig && soon && s.edge_side == (l != 0) as u8 {
-                            cost += TRIG_SAME;
                         }
                     }
                     costs.push(cost);
@@ -2302,7 +1597,7 @@ fn search(
                 0
             };
             let outer_hit = mask & (1 | 1 << (n - 1));
-            let edge_mask = (edge || trig) && outer_hit != 0;
+            let edge_mask = edge && outer_hit != 0;
             let edge_ms = if edge_mask { g.ms } else { s.edge_ms };
             let edge_side = match outer_hit {
                 _ if !edge_mask => s.edge_side,
@@ -2310,12 +1605,8 @@ fn search(
                 m if m == 1 << (n - 1) => 1,
                 _ => 2,
             };
-            let recent_edge = (edge || trig) && g.ms - edge_ms < EDGE_GAP_MS;
-            let edge_sig = if trig {
-                recent_edge as u8 * (1 + edge_side)
-            } else {
-                recent_edge as u8
-            };
+            let recent_edge = edge && g.ms - edge_ms < EDGE_GAP_MS;
+            let edge_sig = recent_edge as u8;
             let run_sig = run.min(4 + free_run) as u8;
             let trill = if keys {
                 hand_trills(&s.trill, mask, g.ms, half)
@@ -2538,14 +1829,14 @@ mod tests {
 
     #[test]
     fn keys_round_trip_in_one_spelling() {
-        let a = Arrange::parse("6k+trill+pitch+j180+r2+s7").unwrap();
-        assert_eq!(a.key(), "6k+pitch+trill+j180+r2+s7");
+        let a = Arrange::parse("6k+vary+pitch+j180+s7").unwrap();
+        assert_eq!(a.key(), "6k+pitch+vary+j180+s7");
         assert_eq!(Arrange::parse(&a.key()), Some(a));
         let plain = Arrange::parse("4k").unwrap();
         assert_eq!(plain.key(), "4k");
         for bad in [
-            "5k", "4", "4k+foo", "4k+r10", "4k+j", "4k+j0", "4k+jx", "k", "4k+s-1", "4k+mix10",
-            "4k+mix", "4k+d0", "4k+mixa", "4k+run", "4k+run1", "4k+run7",
+            "5k", "4", "4k+foo", "4k+j", "4k+j0", "4k+jx", "k", "4k+s-1", "4k+run", "4k+run1",
+            "4k+run7", "4k+pat", "4k+nn7", "4k+mix4", "4k+r2", "4k+d90",
         ] {
             assert_eq!(Arrange::parse(bad), None, "{bad}");
         }
@@ -2555,7 +1846,6 @@ mod tests {
             pitch: true,
             home: true,
             stick: true,
-            trill: true,
             bal: true,
             hand: true,
             vary: true,
@@ -2565,30 +1855,19 @@ mod tests {
             fig: true,
             motif: true,
             acc: true,
-            trig: false,
             even: true,
             flip: true,
-            sect: false,
-            pat: false,
-            nn: false,
-            rule: false,
             ln: true,
-            tl: true,
-            voc: true,
-            dbl: true,
             copy: false,
             orig: false,
             intent: false,
             run: 3,
             jack_ms: Some(150),
-            thin_ms: Some(90),
-            mix: 4,
-            noise: 9,
             seed: 12345,
         };
         assert_eq!(
             all.key(),
-            "8k+pitch+home+stick+trill+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+tl+voc+dbl+j150+d90+run3+mix4+r9+s12345"
+            "8k+pitch+home+stick+bal+hand+vary+edge+split+jj+fig+motif+acc+even+flip+ln+j150+run3+s12345"
         );
         assert_eq!(Arrange::parse(&all.key()), Some(all));
     }
@@ -2643,7 +1922,7 @@ mod tests {
                     .collect(),
             });
         }
-        for key in ["8k", "8k+auto", "8k+bal+hand+edge", "8k+bal+trig"] {
+        for key in ["8k", "8k+auto", "8k+bal+hand+edge", "8k+cp", "8k+int"] {
             let a = Arrange::parse(key).unwrap();
             let lanes = arrange(&a, kind, 125, &groups);
             let mut held = [i64::MIN; 8];
@@ -2830,90 +2109,17 @@ mod tests {
     }
 
     #[test]
-    fn song_drums_keep_their_lanes_and_fills_sweep() {
-        // 16 bars of a groove (eighth hi-hats, kick on 1 and 3, snare on 2
-        // and 4, a crash on each bar's start); bar 7 and 15 a tom fill.
-        let mut hits: Vec<(i64, Vec<u8>)> = Vec::new();
-        for bar in 0..16i64 {
-            let t = bar * 2000;
-            if bar % 8 == 7 {
-                for (i, d) in [1u8, 1, 3, 3, 3, 4, 4, 4].iter().enumerate() {
-                    hits.push((t + i as i64 * 250, vec![*d]));
-                }
-                continue;
-            }
-            for i in 0..8i64 {
-                let mut g = vec![0u8];
-                if i == 0 {
-                    g = vec![2, 5];
-                }
-                if i == 4 {
-                    g.push(2);
-                }
-                if i % 4 == 2 {
-                    g.push(1);
-                }
-                hits.push((t + i * 250, g));
-            }
-        }
-        let groups: Vec<Group> = hits
-            .iter()
-            .map(|(ms, o)| group(*ms, o.iter().map(|&d| note(Source::Drums, d)).collect()))
-            .collect();
-        let a = Preset::Song.arrange(8).for_part(Source::Drums);
-        let out = arrange(&a, Source::Drums, 150, &groups);
-        let mut lanes: [std::collections::BTreeSet<u8>; 6] = Default::default();
-        for (g, row) in groups.iter().zip(&out) {
-            for (n, l) in g.notes.iter().zip(row) {
-                let l = l.expect("every drum plays");
-                if g.bar % 8 != 7 && n.origin != 5 {
-                    lanes[n.origin as usize].insert(l);
-                }
-            }
-        }
-        // Outside the fills each drum keeps to two lanes at most, none outer.
-        for set in &lanes {
-            assert!(
-                set.len() <= 2 && !set.contains(&0) && !set.contains(&7),
-                "{lanes:?}"
-            );
-        }
-        // The fill goes left to right.
-        let fill: Vec<u8> = groups
-            .iter()
-            .zip(&out)
-            .filter(|(g, _)| g.bar == 7)
-            .map(|(_, r)| r[0].unwrap())
-            .collect();
-        assert!(
-            fill.windows(2).all(|w| w[0] <= w[1]) && fill[0] < fill[7],
-            "{fill:?}"
-        );
-        // The same bar is laid out the same.
-        let bar = |b: u32| -> Vec<_> {
-            groups
-                .iter()
-                .zip(&out)
-                .filter(|(g, _)| g.bar == b)
-                .map(|(_, r)| r.clone())
-                .collect()
-        };
-        assert_eq!(bar(2), bar(4));
-    }
-
-    #[test]
     fn a_fast_repeat_moves_off_its_lane() {
         // Sixteenths at 150 BPM (100 ms) on one fret.
         let groups = run(
             Source::Strings,
             &(0..16).map(|i| (i * 100, &[1u8][..])).collect::<Vec<_>>(),
         );
-        let a = Arrange::parse("6k+trill").unwrap();
+        let a = Arrange::parse("6k+bal").unwrap();
         let lanes = arrange(&a, Source::Strings, 180, &groups);
         let flat: Vec<u8> = lanes.iter().map(|l| l[0].unwrap()).collect();
         for w in flat.windows(2) {
             assert_ne!(w[0], w[1], "{flat:?}");
-            assert_eq!((w[0] as i32 - w[1] as i32).abs(), 1, "{flat:?}");
         }
     }
 
@@ -2998,43 +2204,12 @@ mod tests {
         }
         assert_eq!(Preset::parse("auto"), None);
         assert_eq!(
-            Preset::Alternate.arrange(6).key(),
-            "6k+pitch+home+stick+bal+hand+vary+edge"
-        );
-        assert_eq!(
             Preset::Flow.arrange(4).for_part(Source::Strings).key(),
             "4k+pitch+bal+hand+vary+split+jj+fig+motif+acc+even+flip+run3"
         );
-        assert_eq!(Preset::Easy.arrange(6).thin_ms, Some(150));
-        assert_eq!(Preset::Session.arrange(6).mix, 5);
-        assert_eq!(Preset::Neural.arrange(8).key(), "8k+nn7");
-        // Patterns: the vocabulary, and on 8K keyboard charts the trigger
-        // layer and accent doubles.
-        let keys = Source::Keys { lanes: 8 };
-        assert_eq!(
-            Preset::Pattern.arrange(8).for_part(keys).key(),
-            "8k+pat+tl+voc+dbl"
-        );
-        assert_eq!(
-            Preset::Pattern.arrange(6).for_part(keys).key(),
-            "6k+pat+voc"
-        );
-        assert_eq!(
-            Preset::Pattern.arrange(8).for_part(Source::Drums).key(),
-            "8k+pat+tl+voc"
-        );
-    }
-
-    #[test]
-    fn neural_keys_keep_only_the_seed() {
-        let a = Arrange::parse("6k+nn+s12").unwrap();
-        assert!(a.nn);
-        assert_eq!(a.seed, 12);
-        assert_eq!(a.key(), "6k+nn7+s12");
-        let noisy = Arrange::parse("6k+nn+pitch+hand+r3+s12").unwrap();
-        for kind in [Source::Drums, Source::Strings, Source::Keys { lanes: 7 }] {
-            assert_eq!(noisy.for_part(kind).key(), "6k+nn7+s12");
-        }
+        assert_eq!(Preset::Copy.arrange(8).key(), "8k+cp");
+        assert_eq!(Preset::Original.arrange(6).key(), "6k+orig");
+        assert_eq!(Preset::Intent.arrange(8).key(), "8k+int");
     }
 
     #[test]
@@ -3202,46 +2377,6 @@ mod tests {
     }
 
     #[test]
-    fn trig_puts_the_snares_on_the_beat_on_the_outer_lanes() {
-        // Hi-hat eighths with a snare on beats 2 and 4, two bars.
-        let mut all: Vec<(i64, &[u8])> = Vec::new();
-        for i in 0..16 {
-            let ms = i * 250;
-            let backbeat = ms % 1000 == 500;
-            all.push((ms, if backbeat { &[0, 1][..] } else { &[0][..] }));
-        }
-        let groups = run(Source::Drums, &all);
-        let a = Arrange::parse("8k+home+trig").unwrap();
-        let lanes = arrange(&a, Source::Drums, 180, &groups);
-        let mut snares = 0;
-        for (g, l) in groups.iter().zip(&lanes) {
-            let hat = l[0].unwrap();
-            assert!(hat != 0 && hat != 7, "{lanes:?}");
-            if g.notes.len() == 2 {
-                let snare = l[1].unwrap();
-                assert!(snare == 0 || snare == 7, "{lanes:?}");
-                snares += 1;
-            }
-        }
-        assert_eq!(snares, 4);
-        // `trig` takes the place of `edge`, and is for 8K only.
-        assert_eq!(
-            Arrange::parse("8k+edge+trig")
-                .unwrap()
-                .for_part(Source::Drums)
-                .key(),
-            "8k+trig"
-        );
-        assert_eq!(
-            Arrange::parse("6k+trig")
-                .unwrap()
-                .for_part(Source::Drums)
-                .key(),
-            "6k"
-        );
-    }
-
-    #[test]
     fn run_lets_a_few_quick_notes_stay_on_one_hand() {
         // The same fast R-G trill: `run3` keeps three on the hand they like.
         let groups = run(
@@ -3321,28 +2456,6 @@ mod tests {
     }
 
     #[test]
-    fn thinning_keeps_strong_beats_and_drops_the_rest_to_sounds() {
-        // 16ths (125 ms) with d200: every other note at most, the beats kept.
-        let groups = run(
-            Source::Drums,
-            &(0..32).map(|i| (i * 125, &[0u8][..])).collect::<Vec<_>>(),
-        );
-        let a = Arrange::parse("6k+home+d200").unwrap();
-        let lanes = lanes_of(&arrange(&a, Source::Drums, 125, &groups));
-        let kept: Vec<i64> = groups
-            .iter()
-            .zip(&lanes)
-            .filter(|(_, l)| l.is_some())
-            .map(|(g, _)| g.ms)
-            .collect();
-        assert!(kept.windows(2).all(|w| w[1] - w[0] >= 200), "{kept:?}");
-        for beat in (0..4000).step_by(500) {
-            assert!(kept.contains(&beat), "{beat} {kept:?}");
-        }
-        assert_eq!(kept.len(), 16);
-    }
-
-    #[test]
     fn edge_lanes_take_only_spaced_accents() {
         // 8ths of hi-hat with a crash every bar.
         let pattern: Vec<(i64, &[u8])> = (0..64)
@@ -3394,43 +2507,6 @@ mod tests {
     }
 
     #[test]
-    fn mix_brings_other_parts_in_only_where_the_part_rests() {
-        // Guitar plays the first 2 s, then rests 2 s; drums play 8ths all along.
-        let mut groups = run(
-            Source::Strings,
-            &(0..8).map(|i| (i * 250, &[1u8][..])).collect::<Vec<_>>(),
-        );
-        for i in 0..16 {
-            let n = Note {
-                from: Some(Source::Drums),
-                ..note(Source::Drums, 2)
-            };
-            groups.push(group(i * 250, vec![n]));
-        }
-        groups.sort_by_key(|g| (g.ms, g.borrowed()));
-        let at = |key: &str| arrange(&Arrange::parse(key).unwrap(), Source::Strings, 125, &groups);
-        let taken = |out: &[Vec<Option<u8>>]| -> Vec<i64> {
-            groups
-                .iter()
-                .zip(out)
-                .filter(|(g, l)| g.borrowed() && l[0].is_some())
-                .map(|(g, _)| g.ms)
-                .collect()
-        };
-        assert!(taken(&at("6k")).is_empty());
-        let some = taken(&at("6k+mix5"));
-        assert!(!some.is_empty());
-        assert!(some.iter().all(|&ms| ms >= 2000), "{some:?}");
-        assert!(taken(&at("6k+mix9")).len() >= some.len());
-        // Every guitar note still plays on a lane.
-        let out = at("6k+mix9");
-        assert!(groups
-            .iter()
-            .zip(&out)
-            .all(|(g, l)| g.borrowed() || l[0].is_some()));
-    }
-
-    #[test]
     fn chords_keep_their_size_up_to_the_lanes() {
         let groups = run(Source::Drums, &[(0, &[0, 1, 2, 3, 4, 5]), (500, &[0, 2])]);
         let a = Arrange::parse("4k+home").unwrap();
@@ -3444,14 +2520,12 @@ mod tests {
     }
 
     #[test]
-    fn the_seed_changes_the_lanes_only_with_noise_or_vary() {
+    fn the_seed_changes_the_lanes_only_with_vary() {
         let pattern: Vec<(i64, &[u8])> = (0..64)
             .map(|i| (i * 150, [&[0u8][..], &[1], &[2], &[1, 2]][i as usize % 4]))
             .collect();
         let groups = run(Source::Drums, &pattern);
         let at = |key: &str| arrange(&Arrange::parse(key).unwrap(), Source::Drums, 180, &groups);
-        assert_eq!(at("6k+home+r3+s1"), at("6k+home+r3+s1"));
-        assert_ne!(at("6k+home+r3+s1"), at("6k+home+r3+s2"));
         assert_eq!(at("6k+home+s1"), at("6k+home+s2"));
     }
 
@@ -3559,7 +2633,14 @@ mod tests {
             }
             groups.push(group(i * 90, notes));
         }
-        for key in ["4k+auto", "6k+auto", "8k+auto", "6k+bal+vary+r3+s5"] {
+        for key in [
+            "4k+auto",
+            "6k+auto",
+            "8k+auto",
+            "6k+bal+vary+s5",
+            "6k+cp",
+            "8k+int",
+        ] {
             let a = Arrange::parse(key).unwrap();
             let first = arrange(&a, KEYS7, 125, &groups);
             assert_eq!(first, arrange(&a, KEYS7, 125, &groups), "{key}");

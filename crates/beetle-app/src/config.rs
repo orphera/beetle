@@ -572,8 +572,8 @@ impl AppConfig {
                     }
                 }
                 "arrange" => {
-                    if let Some(a) = chart_arrange::Arrange::parse(val) {
-                        config.arrange.arrange = a;
+                    if let Some(lanes) = crate::arrange::ArrangeSetting::parse_lanes(val) {
+                        config.arrange.lanes = lanes;
                     }
                 }
                 "high_contrast_notes" => config.high_contrast_notes = val == "ON",
@@ -797,9 +797,8 @@ mod tests {
             speed_anchor: SpeedAnchor::Main,
             arrange: crate::arrange::ArrangeSetting {
                 on: true,
-                preset: crate::arrange::PresetChoice::Named(chart_arrange::Preset::Easy),
-                arrange: chart_arrange::Arrange::parse("8k+trill+j180+r3+s42").unwrap(),
-                advanced: false,
+                preset: crate::arrange::PresetChoice::Named(chart_arrange::Preset::Copy),
+                lanes: 8,
             },
             ..AppConfig::default()
         };
