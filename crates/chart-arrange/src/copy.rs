@@ -54,6 +54,11 @@ const JACK8: f64 = 2.5;
 /// and 6K copies had 73% of their eighth jacks of two: 2.5 to 10 took them
 /// from 59.3 to 47.1 a thousand notes).
 const JACK8_KEYS: f64 = 10.0;
+/// 6K keyboard charts: a chord of four notes or fewer with one hand on all
+/// three of its keys counts this against a piece (copies had 14.7 such
+/// chords a thousand notes, hand-made 6B as dense about 5.5; 10 took them
+/// to 12.3 and more did no better, the rest being chords of five or six).
+const FULL_HAND: f64 = 10.0;
 /// 4K keyboard charts: hits on a lane an eighth or less one after another
 /// make an anchor; past this many in a row, each hit of another sound counts
 /// against a piece this much. Copies had 1.4 times the anchors of DJMAX 4B
@@ -909,6 +914,22 @@ impl Lay<'_> {
         count
     }
 
+    /// 6K keyboard charts: the groups of four notes or fewer that `masks`
+    /// lays with one hand on all three of its keys (a chord of five or six
+    /// cannot help it).
+    fn full_hands(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> usize {
+        if self.n != 6 || !matches!(self.kind, Source::Keys { .. }) {
+            return 0;
+        }
+        gs.iter()
+            .zip(masks)
+            .filter(|&(&gi, &m)| {
+                groups[gi].notes.len() <= 4
+                    && (m & 0b000111 == 0b000111 || m & 0b111000 == 0b111000)
+            })
+            .count()
+    }
+
     /// `jacks8` as a score, against a piece.
     fn jack_score(&self, groups: &[Group], gs: &[usize], masks: &[u8]) -> f64 {
         let w = if matches!(self.kind, Source::Keys { .. }) {
@@ -1162,6 +1183,7 @@ impl Lay<'_> {
                     score += MOTION * self.motion(groups, gs, &masks);
                 }
                 score += self.jack_score(groups, gs, &masks);
+                score -= FULL_HAND * self.full_hands(groups, gs, &masks) as f64;
                 score -= ANCHOR * self.anchors(groups, gs, &masks) as f64;
                 score += JOIN * self.join(groups, gs, &masks);
                 if !off("voice") {
@@ -1201,6 +1223,7 @@ impl Lay<'_> {
             }
             let score = JOIN * self.lib.follow(self.n, &hist, place_at(g), m)
                 + self.jack_score(groups, &[gi], &[m])
+                - FULL_HAND * self.full_hands(groups, &[gi], &[m]) as f64
                 - ANCHOR * self.anchors(groups, &[gi], &[m]) as f64
                 + if off("voice") {
                     0.0
